@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { AppBskyFeedDefs, AtpAgent } from '@atproto/api'
+import type { AppBskyFeedDefs, AtpAgent, ModerationOpts } from '@atproto/api'
 import {
   Arrivals,
   appendPage,
@@ -16,6 +16,7 @@ import {
 import { showAlert } from './lib/alerts'
 import { playChime } from './lib/chime'
 import { Poller, watchWake, type PollState } from './lib/poller'
+import type { AccountOverrides } from './lib/moderation'
 import type { SessionManager, SessionStatus } from './lib/session'
 import type { MediaView } from './components/Lightbox'
 
@@ -29,6 +30,11 @@ export interface AppContext {
   /** Shows someone's profile; takes a DID or handle. */
   openProfile(actor: string): void
   viewMedia(media: MediaView): void
+  /** The person's Bluesky moderation settings: what to hide, warn about or cover. */
+  moderation: ModerationOpts
+  /** Mutes and blocks made in this window, applied before Bluesky's next answer reflects them. */
+  accounts: AccountOverrides
+  setAccount(did: string, change: { muted?: boolean; blocking?: string }): void
 }
 
 export const Ctx = createContext<AppContext | null>(null)

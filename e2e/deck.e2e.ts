@@ -1,0 +1,188 @@
+import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import { FakeBluesky, makePost, person, type Post } from './fake-bluesky'
+
+const alice = person('alice')
+const bob = person('bob')
+
+/** Starts the deck signed in, with only a Home column. */
+async function start(context: BrowserContext, fake: FakeBluesky, session = fake.issueSession()) {
+  await fake.install(context)
+  await context.addInitScript(
+    ({ session, columns }) => {
+      // Only the first load is seeded: later windows and reloads see what the app itself stored.
+      if (localStorage.getItem('e2e.seeded')) return
+      localStorage.setItem('e2e.seeded', '1')
+      localStorage.setItem('skydeck.session', JSON.stringify(session))
+      localStorage.setItem('skydeck.columns', JSON.stringify(columns))
+    },
+    { session, columns: [{ id: 'home', kind: 'home', title: 'Home' }] },
+  )
+}
+
+async function open(page: Page) {
+  await page.goto('./')
+  return page.locator('section.column').first()
+}
+
+const refresh = (page: Page) => page.getByTitle('Refresh now').click()
+const signInPrompt = (page: Page) => page.getByRole('dialog', { name: 'Sign in again' })
+
+test.describe('a column never goes quietly stale', () => {
+  test('shows new posts and says when it last updated', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(alice, 'first post')]
+    await start(context, fake)
+    const column = await open(page)
+
+    await expect(column.getByText('first post')).toBeVisible()
+    await expect(column.locator('.health')).toContainText(/updated \d+s ago/)
+
+    fake.timeline = [makePost(bob, 'second post'), ...fake.timeline]
+    await refresh(page)
+    await expect(column.getByText('second post')).toBeVisible()
+  })
+
+  test('asks to sign in again when the stored login can no longer be renewed', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    await start(context, fake)
+    fake.revokeAll()
+    await open(page)
+
+    await expect(signInPrompt(page)).toBeVisible()
+    await expect(signInPrompt(page)).toContainText('the columns have stopped updating')
+  })
+
+  test('asks to sign in again when a running deck loses its login', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(alice, 'before')]
+    await start(context, fake)
+    const column = await open(page)
+    await expect(column.getByText('before')).toBeVisible()
+
+    // As after a long sleep: the access token has lapsed and the refresh token is no longer accepted.
+    fake.revokeAll()
+    await refresh(page)
+
+    await expect(signInPrompt(page)).toBeVisible()
+  })
+
+  test('keeps updating when another window has renewed the shared login', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(alice, 'shared start')]
+    await start(context, fake)
+    const first = await open(page)
+    await expect(first.getByText('shared start')).toBeVisible()
+
+    // A second window resumes the same login, which spends the refresh token the first one holds.
+    const other = await context.newPage()
+    const second = await open(other)
+    await expect(second.getByText('shared start')).toBeVisible()
+
+    // Both windows' access tokens then lapse, so both must renew; only one can spend the token.
+    fake.expireAccess()
+    fake.timeline = [makePost(bob, 'after renewal'), ...fake.timeline]
+    await Promise.all([refresh(page), refresh(other)])
+
+    for (const [p, column] of [
+      [page, first],
+      [other, second],
+    ] as const) {
+      await expect(column.getByText('after renewal')).toBeVisible()
+      await expect(signInPrompt(p)).toHaveCount(0)
+    }
+  })
+
+  test('says when Bluesky cannot be reached, and recovers by itself', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(alice, 'online')]
+    await start(context, fake)
+    const column = await open(page)
+    await expect(column.getByText('online')).toBeVisible()
+
+    fake.offline = true
+    await refresh(page)
+    await expect(column.locator('.health.error')).toBeVisible()
+    await expect(column.locator('.health')).toContainText('last updated')
+
+    fake.offline = false
+    fake.timeline = [makePost(bob, 'back again'), ...fake.timeline]
+    await refresh(page)
+    await expect(column.getByText('back again')).toBeVisible()
+    await expect(column.locator('.health.error')).toHaveCount(0)
+  })
+})
+
+test.describe('threads', () => {
+  test('show the whole conversation, folding deep branches', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const root: Post = makePost(alice, 'the opening post', { replyCount: 2 })
+    const deep = makePost(alice, 'level three')
+    fake.timeline = [root]
+    fake.threads.set(root.uri, {
+      parents: [],
+      node: {
+        post: root,
+        replies: [
+          { post: makePost(bob, 'level one'), replies: [{ post: makePost(alice, 'level two'), replies: [{ post: deep, replies: [] }] }] },
+          // Bluesky stopped here: these replies exist but were not sent.
+          { post: makePost(bob, 'has more below', { replyCount: 2 }) },
+        ],
+      },
+    })
+    await start(context, fake)
+    const column = await open(page)
+
+    await column.getByText('the opening post').click()
+    const panel = column.locator('.panel')
+    await expect(panel.getByText('level one')).toBeVisible()
+    await expect(panel.getByText('level two')).toBeVisible()
+    await expect(panel.getByText('level three')).toHaveCount(0)
+
+    await panel.getByRole('button', { name: 'Show 1 more reply' }).click()
+    await expect(panel.getByText('level three')).toBeVisible()
+    await expect(panel.getByRole('button', { name: 'Continue thread (2 replies) →' })).toBeVisible()
+  })
+})
+
+test.describe('moderation', () => {
+  test('leaves out adult content and folds posts with a warning', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [
+      makePost(alice, 'an ordinary post'),
+      makePost(bob, 'labelled adult', { labels: ['porn'] }),
+      makePost(bob, 'behind a warning', { labels: ['!warn'] }),
+    ]
+    await start(context, fake)
+    const column = await open(page)
+
+    await expect(column.getByText('an ordinary post')).toBeVisible()
+    await expect(column.getByText('labelled adult')).toHaveCount(0)
+    await expect(column.getByText('behind a warning')).toHaveCount(0)
+
+    const fold = column.locator('.post.folded', { hasText: 'Content warning' })
+    await fold.getByRole('button', { name: 'Show' }).click()
+    await expect(column.getByText('behind a warning')).toBeVisible()
+  })
+
+  test('muting someone from their profile hides their posts straight away', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const post = makePost(bob, 'bob says hi')
+    fake.timeline = [post, makePost(alice, 'alice stays')]
+    fake.profiles.set(bob.did, bob)
+    fake.authorFeeds.set(bob.did, [post])
+    await start(context, fake)
+    const column = await open(page)
+
+    await column.locator('.post', { hasText: 'bob says hi' }).getByRole('button', { name: /Bob/ }).first().click()
+    const panel = column.locator('.panel')
+    await panel.getByRole('button', { name: 'Mute', exact: true }).click()
+    await expect(panel.getByRole('button', { name: 'Unmute' })).toBeVisible()
+    expect(fake.calls).toContain('app.bsky.graph.muteActor')
+    // In the profile someone opened, the post is folded rather than gone.
+    await expect(panel.locator('.post.folded', { hasText: 'Muted account' })).toBeVisible()
+
+    await panel.getByTitle('Close').click()
+    await expect(column.getByText('alice stays')).toBeVisible()
+    await expect(column.getByText('bob says hi')).toHaveCount(0)
+  })
+})

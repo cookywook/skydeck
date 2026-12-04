@@ -42,19 +42,30 @@ class FakeAgent implements AgentLike {
   }
 }
 
+/** How long these tests let a rejected window wait for another window's newer login. */
+const GRACE_MS = 40
+
 function setup() {
   const storage = memoryStorage()
   const store = new SessionStore(storage)
   const agent = new FakeAgent()
   const make = () =>
-    new SessionManager(store, (persist) => {
-      agent.persist = persist
-      return agent
-    })
+    new SessionManager(
+      store,
+      (persist) => {
+        agent.persist = persist
+        return agent
+      },
+      undefined,
+      GRACE_MS,
+    )
   return { store, agent, make }
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0))
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** Long enough for a rejected window to give up waiting. */
+const graceOver = () => wait(GRACE_MS * 3)
 
 describe('SessionManager', () => {
   it('is signed out when nothing is stored', async () => {
@@ -91,7 +102,7 @@ describe('SessionManager', () => {
     store.save(sess('spent'))
     const m = make()
     await m.start()
-    await settle()
+    await graceOver()
     expect(m.status).toBe('expired')
     expect(store.load()).toBeNull()
     await expect(m.ensure()).rejects.toThrow(/expired/i)
@@ -126,9 +137,47 @@ describe('SessionManager', () => {
     await m.start()
     agent.valid.clear()
     await agent.persist('expired', undefined)
-    await settle()
+    await graceOver()
     expect(m.status).toBe('expired')
     expect(agent.resumed).toEqual(['old'])
+  })
+
+  it('waits for a window that renewed at the same moment to save its login', async () => {
+    const { make, store, agent } = setup()
+    store.save(sess('old'))
+    agent.valid.add('old')
+    const m = make()
+    await m.start()
+
+    // Both windows renewed with 'old'; the server took the other's, which has not saved 'new' yet.
+    agent.valid = new Set(['new'])
+    await agent.persist('expired', undefined)
+    await wait(GRACE_MS / 4)
+    expect(m.status).toBe('ok')
+    expect(store.load()?.refreshJwt).toBe('old') // not cleared, which would sign out every window
+    store.save(sess('new'))
+    await graceOver()
+
+    expect(m.status).toBe('ok')
+    expect(agent.resumed).toEqual(['old', 'new'])
+  })
+
+  it('tells the columns to try again once the login has been recovered', async () => {
+    const { make, store, agent } = setup()
+    store.save(sess('old'))
+    agent.valid.add('old')
+    const m = make()
+    await m.start()
+    let told = 0
+    m.subscribe(() => told++)
+
+    agent.valid = new Set(['new'])
+    store.save(sess('new'))
+    await agent.persist('expired', undefined)
+    await settle()
+
+    expect(m.status).toBe('ok')
+    expect(told).toBe(1)
   })
 
   it('goes offline without discarding the session, then recovers', async () => {
@@ -237,8 +286,6 @@ function browser() {
   }
   return { open, refreshes: () => refreshes }
 }
-
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 describe('SessionManager with the real agent', () => {
   it('does not renew the login back and forth between two windows', async () => {

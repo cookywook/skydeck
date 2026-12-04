@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import {
   AppBskyEmbedExternal,
   AppBskyEmbedImages,
@@ -11,6 +11,7 @@ import {
 } from '@atproto/api'
 import { useApp, useNow } from '../hooks'
 import { useEscape } from './Dialogs'
+import { judgePost } from '../lib/moderation'
 import { misleadingHost, NOTIF_TEXT, postTime, postUrl, relativeTime, type Author, type Item } from '../lib/columns'
 
 type PostView = AppBskyFeedDefs.PostView
@@ -397,14 +398,48 @@ interface PostCardProps {
   current?: boolean
   /** Arrived while the app was open: briefly highlighted. */
   fresh?: boolean
+  /** In a thread or profile someone opened: moderated posts are folded rather than left out. */
+  opened?: boolean
+}
+
+/** A folded post or covered media: the reason, and a Show button unless it cannot be overridden. */
+function Cover({ reason, locked, onShow, className }: { reason: string; locked: boolean; onShow(): void; className: string }) {
+  return (
+    <div className={className}>
+      <span className="muted">{reason}</span>
+      {!locked && (
+        <button type="button" onClick={onShow}>
+          Show
+        </button>
+      )}
+    </div>
+  )
 }
 
 /** Memoised: a column re-renders on every poll and clock tick, and most of its posts have not changed. */
-export const PostCard = memo(function PostCard({ item, current, fresh }: PostCardProps) {
+export const PostCard = memo(function PostCard({ item, current, fresh, opened }: PostCardProps) {
   const { post } = item
+  const { moderation, accounts } = useApp()
+  const verdict = useMemo(
+    () => judgePost(post, moderation, opened || current ? 'thread' : 'list', accounts),
+    [post, moderation, accounts, opened, current],
+  )
+  const [unfolded, setUnfolded] = useState(false)
+  const [uncovered, setUncovered] = useState(false)
   const record = post.record as PostRecord
   const href = postUrl(post)
   const open = useOpenThread(current ? undefined : post.uri)
+  if (verdict.drop) return null
+  if (verdict.fold && !unfolded) {
+    return (
+      <Cover
+        className={`post folded${current ? ' current' : ''}`}
+        reason={verdict.fold}
+        locked={verdict.foldLocked}
+        onShow={() => setUnfolded(true)}
+      />
+    )
+  }
   return (
     <article className={`post ${current ? 'current' : 'clickable'}${fresh ? ' fresh' : ''}`} onClick={open}>
       {item.repostBy && (
@@ -435,7 +470,17 @@ export const PostCard = memo(function PostCard({ item, current, fresh }: PostCar
         </div>
       )}
       {record.text && <Body text={record.text} facets={record.facets} />}
-      {post.embed != null && <Embed embed={post.embed} href={href} />}
+      {post.embed != null &&
+        (verdict.coverMedia && !uncovered ? (
+          <Cover
+            className="media-cover"
+            reason={verdict.mediaLocked ? `${verdict.coverMedia}: turned off in your Bluesky settings` : verdict.coverMedia}
+            locked={verdict.mediaLocked}
+            onShow={() => setUncovered(true)}
+          />
+        ) : (
+          <Embed embed={post.embed} href={href} />
+        ))}
       <Actions post={post} />
     </article>
   )

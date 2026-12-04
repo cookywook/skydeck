@@ -7,8 +7,11 @@ import { Ctx, useSessionStatus, type Session } from './hooks'
 import type { ColumnConfig } from './lib/columns'
 import { alertsEnabled, alertsSupported, setAlertsEnabled } from './lib/alerts'
 import { isMuted, setMuted } from './lib/chime'
+import { defaultModerationOpts, loadModerationOpts, type AccountOverrides } from './lib/moderation'
 import { statusMessage } from './lib/session'
 import { exportColumns, loadColumns, parseColumns, saveApiKey, saveColumns } from './lib/settings'
+
+const MODERATION_REFRESH_MS = 30 * 60_000
 
 type Draft = { replyTo?: AppBskyFeedDefs.PostView; quote?: AppBskyFeedDefs.PostView }
 
@@ -21,9 +24,28 @@ export function App({ session }: { session: Session }) {
   const [muted, setMutedState] = useState(isMuted)
   const [alerts, setAlertsState] = useState(alertsEnabled)
   const [media, setMedia] = useState<MediaView | null>(null)
+  const [moderation, setModeration] = useState(() => defaultModerationOpts(session.did))
+  const [accounts, setAccounts] = useState<AccountOverrides>(() => new Map())
   const fileInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => saveColumns(localStorage, columns), [columns])
+
+  // Moderation settings are changed in Bluesky's own app, so they are re-read now and then.
+  useEffect(() => {
+    if (status !== 'ok') return
+    let live = true
+    const load = () =>
+      loadModerationOpts(session.agent)
+        .then((opts) => live && setModeration(opts))
+        // Until they load, the cautious defaults stay in place.
+        .catch(() => {})
+    void load()
+    const timer = setInterval(load, MODERATION_REFRESH_MS)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [session, status])
 
   // Another window of the app signed in, out, or renewed the login.
   useEffect(() => {
@@ -43,8 +65,12 @@ export function App({ session }: { session: Session }) {
       openThread: () => {},
       openProfile: () => {},
       viewMedia: setMedia,
+      moderation,
+      accounts,
+      setAccount: (did: string, change: { muted?: boolean; blocking?: string }) =>
+        setAccounts((old) => new Map(old).set(did, { ...old.get(did), ...change })),
     }),
-    [session],
+    [session, moderation, accounts],
   )
 
   if (status === 'loading') return <p className="splash muted">Connecting…</p>

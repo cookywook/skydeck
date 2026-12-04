@@ -10,6 +10,14 @@ export interface AgentLike {
 }
 
 const SESSION_KEY = 'skydeck.session'
+
+/**
+ * How long a window whose renewal was rejected waits for a newer login to appear
+ * in storage. When two windows renew at once Bluesky accepts only the first, and
+ * the loser can hear "rejected" before the winner has saved what it was given.
+ */
+const RECOVER_GRACE_MS = 3_000
+const RECOVER_POLL_MS = 100
 const HANDLE_KEY = 'skydeck.handle'
 
 export class SessionStore {
@@ -66,6 +74,7 @@ export class SessionManager<A extends AgentLike> {
      * Without it every change is resumed, which renews the login again.
      */
     private adopt?: (agent: A, session: AtpSessionData) => void,
+    private recoverGraceMs = RECOVER_GRACE_MS,
   ) {
     this.agent = makeAgent((evt, session) => this.onPersist(evt, session))
   }
@@ -192,19 +201,27 @@ export class SessionManager<A extends AgentLike> {
   private async recover(): Promise<void> {
     if (this.recovering) return
     this.recovering = true
+    // Compared against the token that was turned down, not whatever is held by the time
+    // the wait ends: another window's newer login may have been taken over meanwhile.
+    const rejected = this.held?.refreshJwt
     try {
-      const stored = this.store.load()
-      if (stored && stored.refreshJwt !== this.held?.refreshJwt) {
+      const stored = await this.storedOtherThan(rejected)
+      if (stored) {
         this.held = stored
         this.sawNetworkError = false
         try {
           await this.agent.resumeSession(stored)
-          this.setStatus('ok')
+          // Columns whose requests failed while the login was renewed try again now,
+          // rather than showing the failure until their next turn.
+          if (this.status === 'ok') this.notify()
+          else this.setStatus('ok')
           return
         } catch {
           if (this.sawNetworkError) return // status is 'offline'; ensure() will retry
         }
       }
+      // Clearing storage signs out every window, so this is only done once there is
+      // nothing newer to try.
       this.store.clear()
       this.setStatus('expired')
     } finally {
@@ -212,10 +229,26 @@ export class SessionManager<A extends AgentLike> {
     }
   }
 
+  /** A stored login other than `token`, waiting briefly for one; null if none appears or storage is cleared. */
+  private async storedOtherThan(token: string | undefined): Promise<AtpSessionData | null> {
+    const deadline = Date.now() + this.recoverGraceMs
+    for (;;) {
+      const stored = this.store.load()
+      if (!stored) return null
+      if (stored.refreshJwt !== token) return stored
+      if (Date.now() >= deadline) return null
+      await new Promise((r) => setTimeout(r, Math.min(RECOVER_POLL_MS, this.recoverGraceMs)))
+    }
+  }
+
+  private notify() {
+    for (const fn of this.listeners) fn()
+  }
+
   private setStatus(status: SessionStatus) {
     if (status === this.status) return
     this.status = status
-    for (const fn of this.listeners) fn()
+    this.notify()
   }
 }
 
