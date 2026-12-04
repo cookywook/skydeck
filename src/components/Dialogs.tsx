@@ -3,10 +3,13 @@ import { RichText, type AppBskyFeedDefs } from '@atproto/api'
 import { useApp, type Session } from '../hooks'
 import { parseFeedRef, type ColumnConfig } from '../lib/columns'
 import { MAX_IMAGES, postEmbed, prepareImage, type PreparedImage } from '../lib/images'
+import { BLUESKY_SERVICE, serviceHost } from '../lib/service'
 import { loadApiKey, newId, saveApiKey } from '../lib/settings'
 import { Avatar, displayName } from './PostCard'
 
 const MAX_GRAPHEMES = 300
+
+const SELF_HOSTED_HELP = 'https://github.com/cookywook/skydeck#accounts-on-a-self-hosted-server'
 
 function errorText(e: unknown): string {
   return e instanceof Error && e.message ? e.message : 'Something went wrong.'
@@ -83,11 +86,20 @@ export function Login({ session, expired }: { session: Session; expired?: boolea
   }
 
   const looksLikeAppPassword = /^[a-z0-9]{4}(-[a-z0-9]{4}){3}$/.test(password)
+  const onBluesky = __SKYDECK_SERVICE__ === BLUESKY_SERVICE
+  // A self-hosted account is refused with the same message as a wrong password,
+  // so after a failure say where this copy signs in, unless the handle is plainly Bluesky's.
+  const mightBeSelfHosted = onBluesky && !!error && !/\.bsky\.social$/i.test(handle.trim())
 
   return (
     <Modal title={expired ? 'Sign in again' : 'Sign in to Bluesky'}>
       {expired && <p className="error">Your Bluesky login expired, so the columns have stopped updating.</p>}
       <form onSubmit={submit}>
+        {!onBluesky && (
+          <p className="muted small">
+            Signs in to <strong>{serviceHost(__SKYDECK_SERVICE__)}</strong>.
+          </p>
+        )}
         <label>
           Handle
           <input
@@ -116,13 +128,22 @@ export function Login({ session, expired }: { session: Session; expired?: boolea
           <a href="https://bsky.app/settings/app-passwords" target="_blank" rel="noreferrer noopener">
             app password
           </a>
-          , not your main password. It is sent only to Bluesky and is not stored; this browser keeps the login
-          token Bluesky returns.
+          , not your main password. It is sent only to {onBluesky ? 'Bluesky' : 'that server'} and is not
+          stored; this browser keeps the login token {onBluesky ? 'Bluesky' : 'it'} returns.
         </p>
         {password && !looksLikeAppPassword && (
           <p className="error small">That does not look like an app password (xxxx-xxxx-xxxx-xxxx).</p>
         )}
         {error && <p className="error">{error}</p>}
+        {mightBeSelfHosted && (
+          <p className="muted small">
+            This copy of skydeck signs in only to accounts hosted by Bluesky. If yours is on another server,{' '}
+            <a href={SELF_HOSTED_HELP} target="_blank" rel="noreferrer noopener">
+              build a copy for that server
+            </a>
+            .
+          </p>
+        )}
         <div className="buttons">
           <button type="submit" className="primary" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}

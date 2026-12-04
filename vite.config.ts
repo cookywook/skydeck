@@ -1,5 +1,6 @@
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import { BLUESKY_SERVICE, parseService } from './src/lib/service'
 
 // The app holds a Bluesky session in localStorage, so the production build
 // only allows scripts from its own origin, and only lets the page talk to the
@@ -14,7 +15,7 @@ const BLUESKY = [
   'https://*.bsky.app',
 ].join(' ')
 
-const CSP = [
+const csp = (service: string) => [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
@@ -23,26 +24,33 @@ const CSP = [
   // hls.js plays video through MediaSource, which uses blob: URLs.
   `media-src ${BLUESKY} blob:`,
   // api.anthropic.com writes alt text, with the person's own key.
-  `connect-src ${BLUESKY} https://api.anthropic.com`,
+  // A build for a self-hosted server (SKYDECK_SERVICE) may also talk to that server.
+  `connect-src ${BLUESKY}${service === BLUESKY_SERVICE ? '' : ` ${service}`} https://api.anthropic.com`,
   "base-uri 'none'",
   "form-action 'none'",
 ].join('; ')
 
-function csp(): Plugin {
+function cspPlugin(service: string): Plugin {
   return {
     name: 'skydeck-csp',
     apply: 'build',
     transformIndexHtml: (html) =>
       html.replace(
         '<meta charset="UTF-8" />',
-        `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`,
+        `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${csp(service)}" />`,
       ),
   }
 }
 
-export default defineConfig(({ command }) => ({
-  base: command === 'build' ? '/skydeck/' : '/',
-  plugins: [react(), csp()],
-  server: { port: 5199, strictPort: true },
-  test: { environment: 'node' },
-}))
+export default defineConfig(({ command, mode }) => {
+  // The server this copy signs in to: Bluesky unless SKYDECK_SERVICE names a self-hosted one,
+  // from the environment or a .env.local file.
+  const service = parseService(loadEnv(mode, '.', 'SKYDECK_').SKYDECK_SERVICE)
+  return {
+    base: command === 'build' ? '/skydeck/' : '/',
+    plugins: [react(), cspPlugin(service)],
+    define: { __SKYDECK_SERVICE__: JSON.stringify(service) },
+    server: { port: 5199, strictPort: true },
+    test: { environment: 'node' },
+  }
+})

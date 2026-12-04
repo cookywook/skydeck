@@ -4,6 +4,7 @@ A small multi-column Bluesky client: Home, Notifications, feeds and saved search
 
 It exists because a deck-style client should never go quietly stale. Every column shows when it last
 updated, and a login that can no longer be renewed produces a sign-in prompt rather than old posts.
+[The bug report that started it](docs/deck-blue-bug-report.md) describes the failure it is built to avoid.
 
 ## Use it
 
@@ -28,10 +29,26 @@ Everything stays in your browser's local storage: the login tokens Bluesky retur
 The app password is sent only to Bluesky and is not kept. There is no skydeck server; the page is static
 files and talks directly to Bluesky.
 
+## Accounts on a self-hosted server
+
+The copy at cookywook.github.io signs in only to accounts hosted by Bluesky. Its security policy names
+the servers the page may talk to, and that list is fixed when the page is built, so it cannot reach a
+server you run yourself.
+
+To use an account on your own server (PDS), build a copy for it with `SKYDECK_SERVICE` set to the
+server's address:
+
+```bash
+SKYDECK_SERVICE=https://pds.example.com npm run build
+```
+
+The same setting can go in a `.env.local` file. To host that copy on GitHub Pages, fork this repository,
+add a repository variable named `SKYDECK_SERVICE` (*Settings → Secrets and variables → Actions →
+Variables*), and enable Pages with GitHub Actions as the source. The sign-in dialog then names the server.
+
 ## Not yet
 
-Posting video, in-app video playback, full thread view, multiple accounts, moderation settings,
-lists and DMs. Accounts on a self-hosted PDS need the service address in `src/main.tsx` changed.
+Posting video, full thread view, multiple accounts, moderation settings, lists and DMs.
 
 ## Develop
 
