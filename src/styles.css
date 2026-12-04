@@ -933,3 +933,62 @@ button.link {
   text-decoration: underline;
   cursor: pointer;
 }
+
+/* A thread's replies sit under the post they answer, with a line down the side.
+   Past four levels the indent stops growing, so deep chains keep a readable width. */
+.replies {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-left: 10px;
+  padding-left: 8px;
+  border-left: 2px solid var(--line);
+}
+
+.replies .replies .replies .replies .replies {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: none;
+}
+
+.thread-more {
+  align-self: flex-start;
+  border-color: var(--line);
+  color: var(--accent);
+}
+
+/* A post folded by the person's moderation settings, and images or video covered by a label. */
+.post.folded,
+.media-cover {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.media-cover {
+  display: flex;
+  padding: 18px 12px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px dashed var(--line);
+}
+
+.profile-moderation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 10px;
+}
+
+.profile-moderation button {
+  border-color: var(--line);
+}
+
+button.danger {
+  background: var(--error);
+  border-color: var(--error);
+  color: #1f0906;
+  font-weight: 600;
+}

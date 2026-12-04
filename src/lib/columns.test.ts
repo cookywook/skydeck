@@ -18,7 +18,6 @@ import {
   subjectUris,
   type Item,
 } from './columns'
-import { flattenThread } from './thread'
 import { defaultColumns, exportColumns, parseColumns } from './settings'
 
 type Notification = AppBskyNotificationListNotifications.Notification
@@ -309,30 +308,6 @@ describe('showInHome', () => {
       reason: { $type: 'app.bsky.feed.defs#reasonRepost' as const, by: author('followed'), indexedAt: '2026-10-13T12:00:00Z' },
     }
     expect(showInHome(repost, ME)).toBe(true)
-  })
-})
-
-describe('flattenThread', () => {
-  const node = (uri: string, extra: object = {}) => ({ $type: 'app.bsky.feed.defs#threadViewPost', post: post(uri), ...extra })
-
-  it('lists parents oldest first, then the post, then direct replies', () => {
-    const thread = node('c', {
-      parent: node('b', { parent: node('a') }),
-      replies: [node('d'), { $type: 'app.bsky.feed.defs#blockedPost', uri: 'x', blocked: true }, node('e')],
-    })
-    const flat = flattenThread(thread)!
-    expect(flat.parents.map((p) => p?.uri)).toEqual(['a', 'b'])
-    expect(flat.post.uri).toBe('c')
-    expect(flat.replies.map((p) => p.uri)).toEqual(['d', 'e'])
-  })
-
-  it('marks an unavailable parent and stops there', () => {
-    const thread = node('c', { parent: node('b', { parent: { $type: 'app.bsky.feed.defs#notFoundPost', uri: 'a', notFound: true } }) })
-    expect(flattenThread(thread)!.parents.map((p) => p?.uri ?? null)).toEqual([null, 'b'])
-  })
-
-  it('returns null when the post itself is unavailable', () => {
-    expect(flattenThread({ $type: 'app.bsky.feed.defs#notFoundPost', uri: 'a', notFound: true })).toBeNull()
   })
 })
 

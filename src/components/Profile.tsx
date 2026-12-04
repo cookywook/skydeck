@@ -61,6 +61,102 @@ function FollowButton({ profile, onChange }: { profile: Detailed; onChange(p: De
   )
 }
 
+/**
+ * Mute and block, each applied on screen at once (and undone if Bluesky refuses).
+ * Blocking asks first, since it also cuts the other person off from you.
+ */
+function ModerationButtons({ profile, onChange }: { profile: Detailed; onChange(p: Detailed): void }) {
+  const { session, setAccount } = useApp()
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const viewer = profile.viewer ?? {}
+  const agent = session.agent
+  const me = () => {
+    if (!session.did) throw new Error('Signed out')
+    return session.did
+  }
+
+  const change = async (next: Partial<typeof viewer>, request: () => Promise<Partial<typeof viewer> | void>) => {
+    if (busy) return
+    setBusy(true)
+    setFailed(false)
+    setConfirming(false)
+    const before = profile
+    const apply = (v: Partial<typeof viewer>) => {
+      onChange({ ...profile, viewer: { ...viewer, ...v } })
+      setAccount(profile.did, { ...('muted' in v && { muted: v.muted }), ...('blocking' in v && { blocking: v.blocking }) })
+    }
+    try {
+      apply(next)
+      const settled = await request()
+      if (settled) apply(settled)
+    } catch {
+      onChange(before)
+      setAccount(profile.did, { muted: before.viewer?.muted, blocking: before.viewer?.blocking })
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const mute = () =>
+    viewer.muted
+      ? change({ muted: false }, async () => void (await agent.unmute(profile.did)))
+      : change({ muted: true }, async () => void (await agent.mute(profile.did)))
+
+  const block = () =>
+    change({ blocking: 'pending' }, async () => {
+      const { uri } = await agent.app.bsky.graph.block.create(
+        { repo: me() },
+        { subject: profile.did, createdAt: new Date().toISOString() },
+      )
+      return { blocking: uri }
+    })
+
+  const unblock = (uri: string) =>
+    change({ blocking: undefined }, () =>
+      agent.app.bsky.graph.block.delete({ repo: me(), rkey: uri.split('/').pop()! }),
+    )
+
+  if (confirming) {
+    return (
+      <div className="profile-moderation">
+        <span>
+          Block @{profile.handle}? Neither of you will see the other’s posts, and they cannot reply to you or
+          follow you.
+        </span>
+        <button type="button" className="danger" onClick={block}>
+          Block
+        </button>
+        <button type="button" onClick={() => setConfirming(false)}>
+          Cancel
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="profile-moderation">
+      <button type="button" disabled={busy || !!viewer.mutedByList} onClick={mute}>
+        {viewer.mutedByList ? `Muted by list “${viewer.mutedByList.name}”` : viewer.muted ? 'Unmute' : 'Mute'}
+      </button>
+      {viewer.blockingByList ? (
+        <span className="muted small">Blocked by list “{viewer.blockingByList.name}”</span>
+      ) : viewer.blocking ? (
+        <button type="button" disabled={busy || viewer.blocking === 'pending'} onClick={() => unblock(viewer.blocking!)}>
+          Unblock
+        </button>
+      ) : (
+        <button type="button" disabled={busy} onClick={() => setConfirming(true)}>
+          Block
+        </button>
+      )}
+      {failed && <span className="error small">Failed, try again</span>}
+    </div>
+  )
+}
+
 /** Someone's profile card and their recent posts. */
 export function Profile({ actor }: { actor: string }) {
   const { session } = useApp()
@@ -138,10 +234,11 @@ export function Profile({ actor }: { actor: string }) {
             <strong>{compact.format(profile.postsCount ?? 0)}</strong> posts
           </span>
         </div>
+        {profile.did !== session.did && <ModerationButtons profile={profile} onChange={setProfile} />}
       </section>
       {postsError && <p className="error empty">{postsError}</p>}
       {!posts && !postsError && <p className="muted empty">Loading posts…</p>}
-      {posts?.map((item) => item.kind === 'post' && <PostCard key={item.key} item={item} />)}
+      {posts?.map((item) => item.kind === 'post' && <PostCard key={item.key} item={item} opened />)}
       {posts?.length === 0 && <p className="muted empty">No posts yet.</p>}
     </>
   )

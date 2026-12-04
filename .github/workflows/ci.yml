@@ -23,3 +23,6 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      # The browser tests run the built app against a fake Bluesky (e2e/fake-bluesky.ts).
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e

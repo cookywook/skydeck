@@ -1,9 +1,47 @@
 import { useEffect, useRef, useState } from 'react'
 import { useApp } from '../hooks'
-import { flattenThread, type Thread as ThreadData } from '../lib/thread'
+import { buildThread, countReplies, THREAD_DEPTH, type Reply, type Thread as ThreadData } from '../lib/thread'
 import { PostCard } from './PostCard'
 
-/** A post with the posts it replies to above and its direct replies below. */
+/** Levels of replies shown before the rest of a branch waits behind "Show more". */
+const OPEN_LEVELS = 2
+
+const replies = (n: number, more = '') => `${n} ${more}${n === 1 ? 'reply' : 'replies'}`
+
+/**
+ * A reply and the conversation below it. Branches deeper than OPEN_LEVELS start
+ * folded so a busy thread stays readable in a narrow column; unfolding one shows
+ * all of it. Where the fetch stopped, the branch continues as its own thread.
+ */
+function ReplyTree({ reply, level, open }: { reply: Reply; level: number; open: boolean }) {
+  const { openThread } = useApp()
+  const [unfolded, setUnfolded] = useState(open)
+  const showChildren = unfolded || level < OPEN_LEVELS
+  const hidden = countReplies(reply.replies)
+  return (
+    <>
+      <PostCard item={{ kind: 'post', key: reply.post.uri, post: reply.post }} opened />
+      {(reply.replies.length > 0 || reply.unloaded > 0) && (
+        <div className="replies">
+          {showChildren &&
+            reply.replies.map((r) => <ReplyTree key={r.post.uri} reply={r} level={level + 1} open={unfolded} />)}
+          {!showChildren && hidden > 0 && (
+            <button type="button" className="thread-more" onClick={() => setUnfolded(true)}>
+              Show {replies(hidden, 'more ')}
+            </button>
+          )}
+          {reply.unloaded > 0 && (showChildren || hidden === 0) && (
+            <button type="button" className="thread-more" onClick={() => openThread(reply.post.uri)}>
+              Continue thread ({replies(reply.unloaded)}) →
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+/** A post with the posts it replies to above and the conversation below it. */
 export function Thread({ uri }: { uri: string }) {
   const { session } = useApp()
   const [thread, setThread] = useState<ThreadData | null>(null)
@@ -13,10 +51,10 @@ export function Thread({ uri }: { uri: string }) {
   useEffect(() => {
     let live = true
     session.agent
-      .getPostThread({ uri, depth: 1, parentHeight: 30 })
+      .getPostThread({ uri, depth: THREAD_DEPTH, parentHeight: 30 })
       .then((res) => {
         if (!live) return
-        const flat = flattenThread(res.data.thread)
+        const flat = buildThread(res.data.thread)
         if (flat) setThread(flat)
         else setError('This post is unavailable.')
       })
@@ -37,7 +75,7 @@ export function Thread({ uri }: { uri: string }) {
     <>
       {thread.parents.map((post, i) =>
         post ? (
-          <PostCard key={post.uri} item={{ kind: 'post', key: post.uri, post }} />
+          <PostCard key={post.uri} item={{ kind: 'post', key: post.uri, post }} opened />
         ) : (
           <p key={i} className="post muted">
             Post unavailable
@@ -47,8 +85,8 @@ export function Thread({ uri }: { uri: string }) {
       <div ref={focused}>
         <PostCard item={{ kind: 'post', key: thread.post.uri, post: thread.post }} current />
       </div>
-      {thread.replies.map((post) => (
-        <PostCard key={post.uri} item={{ kind: 'post', key: post.uri, post }} />
+      {thread.replies.map((reply) => (
+        <ReplyTree key={reply.post.uri} reply={reply} level={1} open={false} />
       ))}
     </>
   )

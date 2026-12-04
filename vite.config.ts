@@ -1,6 +1,6 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
-import { BLUESKY_SERVICE, parseService } from './src/lib/service'
+import { BLUESKY_SERVICE, parseService } from './src/lib/service.ts'
 
 // The app holds a Bluesky session in localStorage, so the production build
 // only allows scripts from its own origin, and only lets the page talk to the
@@ -42,15 +42,17 @@ function cspPlugin(service: string): Plugin {
   }
 }
 
-export default defineConfig(({ command, mode }) => {
+export default defineConfig(({ command, mode, isPreview }) => {
   // The server this copy signs in to: Bluesky unless SKYDECK_SERVICE names a self-hosted one,
   // from the environment or a .env.local file.
   const service = parseService(loadEnv(mode, '.', 'SKYDECK_').SKYDECK_SERVICE)
   return {
-    base: command === 'build' ? '/skydeck/' : '/',
+    // Built and previewed copies live under /skydeck/, as on GitHub Pages.
+    base: command === 'build' || isPreview ? '/skydeck/' : '/',
     plugins: [react(), cspPlugin(service)],
     define: { __SKYDECK_SERVICE__: JSON.stringify(service) },
     server: { port: 5199, strictPort: true },
-    test: { environment: 'node' },
+    // The browser tests in e2e/ run under Playwright, not here.
+    test: { environment: 'node', include: ['src/**/*.test.ts'] },
   }
 })

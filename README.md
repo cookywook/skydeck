@@ -17,6 +17,10 @@ Sign in separately on each device. Each one then holds its own login, so they ca
 - **＋** adds a search or feed column (paste a `bsky.app/profile/…/feed/…` link).
 - **⤓ / ⤒** export and import your columns as a JSON file, to copy them to another device.
 - Like, repost and reply from any post; **✎** writes a new post (⌘/Ctrl + Enter sends).
+- Click a post to read the whole conversation. Long branches fold, and **Show more** opens them.
+- Mute or block from someone's profile. Your moderation settings from Bluesky (content labels,
+  labelers you subscribe to, muted words and hidden posts) apply here too: what Bluesky would hide
+  is left out of columns, and folded with the reason in a thread or profile you opened.
 - Attach up to four images to a post or reply with **🖼 Image**, or paste or drop them into the composer.
   They are resized and re-encoded before upload, which also strips location data from photos.
 - **✨** beside an image's alt text asks Claude to write it. This uses your own
@@ -48,19 +52,23 @@ Variables*), and enable Pages with GitHub Actions as the source. The sign-in dia
 
 ## Not yet
 
-Posting video, full thread view, multiple accounts, moderation settings, lists and DMs.
+Posting video, multiple accounts, changing moderation settings (do that in Bluesky), lists and DMs.
 
 ## Develop
 
 ```bash
 npm install
 npm run dev     # http://localhost:5199
-npm test
+npm test        # unit tests
+npm run e2e     # browser tests of the built app against a fake Bluesky
 npm run build
 ```
 
 - `src/lib/session.ts` owns the login, including recovery when a refresh token is rejected.
 - `src/lib/poller.ts` is the polling loop and the wake-from-sleep detection.
 - `src/lib/columns.ts` fetches and shapes each kind of column.
+- `src/lib/moderation.ts` applies your Bluesky moderation settings to posts.
+- `e2e/fake-bluesky.ts` stands in for Bluesky in the browser tests, with single-use refresh tokens
+  and a switchable network, so the tests can check that a column never goes quietly stale.
 
 Pushing to `main` runs the tests and deploys to GitHub Pages.
