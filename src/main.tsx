@@ -7,8 +7,9 @@ import { SessionManager, SessionStore } from './lib/session'
 import './styles.css'
 
 // bsky.social routes sign-in for every Bluesky-hosted account; after login the
-// agent talks to the account's own server.
-const SERVICE = 'https://bsky.social'
+// agent talks to the account's own server. A build for a self-hosted server names
+// that server instead (SKYDECK_SERVICE, see vite.config.ts).
+const SERVICE = __SKYDECK_SERVICE__
 
 const session = new SessionManager(
   new SessionStore(localStorage),

@@ -26,6 +26,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+        env:
+          # Empty signs in to Bluesky. A fork for a self-hosted server sets this repository variable.
+          SKYDECK_SERVICE: ${{ vars.SKYDECK_SERVICE }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
