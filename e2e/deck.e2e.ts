@@ -186,3 +186,26 @@ test.describe('moderation', () => {
     await expect(column.getByText('bob says hi')).toHaveCount(0)
   })
 })
+
+test.describe('post actions', () => {
+  test('reposts from the repost button menu, and undoes it', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(alice, 'worth sharing')]
+    await start(context, fake)
+    const column = await open(page)
+
+    const post = column.locator('.post', { hasText: 'worth sharing' })
+    const button = post.getByTitle('Repost or quote')
+    await button.click()
+    // A real click: it fails if the menu is hidden or covered.
+    await post.getByRole('menuitem', { name: 'Repost' }).click()
+    await expect(button).toHaveClass(/on repost/)
+    await expect(button).toHaveText('1')
+    expect(fake.calls).toContain('com.atproto.repo.createRecord')
+
+    await button.click()
+    await post.getByRole('menuitem', { name: 'Undo repost' }).click()
+    await expect(button).not.toHaveClass(/on repost/)
+    expect(fake.calls).toContain('com.atproto.repo.deleteRecord')
+  })
+})

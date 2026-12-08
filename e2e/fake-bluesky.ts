@@ -166,6 +166,12 @@ export class FakeBluesky {
       }
       case 'app.bsky.feed.getAuthorFeed':
         return json({ feed: (this.authorFeeds.get(q.get('actor')!) ?? []).map((post) => ({ post })) })
+      case 'com.atproto.repo.createRecord': {
+        const { collection } = route.request().postDataJSON() as { collection: string }
+        return json({ uri: `at://${ME.did}/${collection}/3rec${this.calls.length}`, cid: CID })
+      }
+      case 'com.atproto.repo.deleteRecord':
+        return json({})
       case 'app.bsky.graph.muteActor':
       case 'app.bsky.graph.unmuteActor':
         return route.fulfill({ status: 200, headers: cors })

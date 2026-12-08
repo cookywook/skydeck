@@ -265,6 +265,12 @@ main {
   contain-intrinsic-size: auto 200px;
 }
 
+/* Skipping paint also clips the card to its own box, which would hide the
+   repost menu that hangs below it. A card with its menu open is painted whole. */
+.post:has(.menu) {
+  content-visibility: visible;
+}
+
 .post.clickable {
   cursor: pointer;
 }
