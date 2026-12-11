@@ -32,12 +32,12 @@ export async function describeImage(apiKey: string, image: Blob, postText: strin
     ? `The post this image is attached to says:\n<post>${postText.trim()}</post>`
     : 'The post has no text yet.'
   try {
-    const response = await client.beta.messages.create({
-      model: 'claude-opus-5-5',
+    // Haiku is plenty for a short description and costs a small fraction of the larger models,
+    // which matters because the person's own key pays for it.
+    const response = await client.messages.create({
+      model: 'claude-haiku-5-5',
       max_tokens: 2000,
       output_config: { effort: 'low' },
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
       system: SYSTEM,
       messages: [
         {
