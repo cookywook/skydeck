@@ -209,3 +209,78 @@ test.describe('post actions', () => {
     expect(fake.calls).toContain('com.atproto.repo.deleteRecord')
   })
 })
+
+test.describe('writing posts', () => {
+  const posts = (fake: FakeBluesky) => fake.records.filter((r) => r.collection === 'app.bsky.feed.post').map((r) => r.record)
+
+  test('writes a new post', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    await start(context, fake)
+    await open(page)
+
+    await page.getByTitle('New post').click()
+    const composer = page.getByRole('dialog', { name: 'New post' })
+    await composer.getByPlaceholder("What's up?").fill('hello from the deck')
+    await composer.getByRole('button', { name: 'Post', exact: true }).click()
+
+    await expect(composer).toHaveCount(0)
+    expect(posts(fake)).toHaveLength(1)
+    expect(posts(fake)[0]).toMatchObject({ text: 'hello from the deck' })
+    expect(posts(fake)[0].reply).toBeUndefined()
+  })
+
+  test('replies to a post, keeping the thread root', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const root = makePost(bob, 'the start')
+    const parent = makePost(alice, 'a reply')
+    ;(parent.record as Record<string, unknown>).reply = {
+      root: { uri: root.uri, cid: root.cid },
+      parent: { uri: root.uri, cid: root.cid },
+    }
+    fake.timeline = [parent]
+    await start(context, fake)
+    const column = await open(page)
+
+    await column.locator('.post', { hasText: 'a reply' }).getByTitle('Reply').click()
+    const composer = page.getByRole('dialog', { name: 'Reply' })
+    await composer.getByPlaceholder('Write your reply').fill('agreed')
+    await composer.getByRole('button', { name: 'Reply', exact: true }).click()
+
+    await expect(composer).toHaveCount(0)
+    expect(posts(fake)[0]).toMatchObject({
+      text: 'agreed',
+      reply: { root: { uri: root.uri }, parent: { uri: parent.uri } },
+    })
+  })
+
+  test('attaches an image with its alt text', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    await start(context, fake)
+    await open(page)
+
+    await page.getByTitle('New post').click()
+    const composer = page.getByRole('dialog', { name: 'New post' })
+    await composer.getByPlaceholder("What's up?").fill('a picture')
+    // Choose the file as the picker would, without needing a file on disk.
+    await composer.locator('input[type=file]').evaluate((input: HTMLInputElement, png) => {
+      const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0))
+      const files = new DataTransfer()
+      files.items.add(new File([bytes], 'dot.png', { type: 'image/png' }))
+      input.files = files.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }, PNG)
+    await composer.getByLabel('Alt text').fill('A single red dot')
+    await composer.getByRole('button', { name: 'Post', exact: true }).click()
+
+    await expect(composer).toHaveCount(0)
+    expect(fake.calls).toContain('com.atproto.repo.uploadBlob')
+    const embed = posts(fake)[0].embed
+    expect(embed.$type).toBe('app.bsky.embed.images')
+    expect(embed.images).toHaveLength(1)
+    expect(embed.images[0]).toMatchObject({ alt: 'A single red dot', image: { $type: 'blob' } })
+  })
+})
+
+/** A 4×4 red PNG, base64-encoded. */
+const PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGP4z8AARwzEcQCukw/x0F8jngAAAABJRU5ErkJggg=='
