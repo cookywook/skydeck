@@ -72,6 +72,8 @@ export class FakeBluesky {
   offline = false
   /** Every XRPC method called, in order. */
   calls: string[] = []
+  /** The records the page created, as it sent them. */
+  records: { collection: string; record: Record<string, any> }[] = []
 
   /** Issues a login and returns the session as skydeck stores it. */
   issueSession() {
@@ -167,8 +169,14 @@ export class FakeBluesky {
       case 'app.bsky.feed.getAuthorFeed':
         return json({ feed: (this.authorFeeds.get(q.get('actor')!) ?? []).map((post) => ({ post })) })
       case 'com.atproto.repo.createRecord': {
-        const { collection } = route.request().postDataJSON() as { collection: string }
+        const { collection, record } = route.request().postDataJSON() as { collection: string; record: Record<string, any> }
+        this.records.push({ collection, record })
         return json({ uri: `at://${ME.did}/${collection}/3rec${this.calls.length}`, cid: CID })
+      }
+      case 'com.atproto.repo.uploadBlob': {
+        const body = route.request().postDataBuffer()
+        const mimeType = route.request().headers()['content-type']
+        return json({ blob: { $type: 'blob', ref: { $link: CID }, mimeType, size: body?.length ?? 0 } })
       }
       case 'com.atproto.repo.deleteRecord':
         return json({})
