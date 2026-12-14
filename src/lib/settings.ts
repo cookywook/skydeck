@@ -54,8 +54,8 @@ export function parseColumns(json: string): ColumnConfig[] {
   })
 }
 
-export function exportColumns(columns: ColumnConfig[]): string {
-  return JSON.stringify({ app: 'skydeck', version: 1, columns }, null, 2)
+export function exportColumns(columns: ColumnConfig[], languages: readonly string[] = []): string {
+  return JSON.stringify({ app: 'skydeck', version: 1, columns, languages }, null, 2)
 }
 
 export function newId(): string {

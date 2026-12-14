@@ -4,8 +4,10 @@ import { FakeBluesky, ME, makePost, person, type Post } from './fake-bluesky'
 const alice = person('alice')
 const bob = person('bob')
 
-/** Starts the deck signed in, with only a Home column. */
-async function start(context: BrowserContext, fake: FakeBluesky, session = fake.issueSession()) {
+const HOME = { id: 'home', kind: 'home', title: 'Home' }
+
+/** Starts the deck signed in, with only a Home column unless others are given. */
+async function start(context: BrowserContext, fake: FakeBluesky, session = fake.issueSession(), columns: object[] = [HOME]) {
   await fake.install(context)
   await context.addInitScript(
     ({ session, columns }) => {
@@ -15,7 +17,7 @@ async function start(context: BrowserContext, fake: FakeBluesky, session = fake.
       localStorage.setItem('skydeck.session', JSON.stringify(session))
       localStorage.setItem('skydeck.columns', JSON.stringify(columns))
     },
-    { session, columns: [{ id: 'home', kind: 'home', title: 'Home' }] },
+    { session, columns },
   )
 }
 
@@ -184,6 +186,54 @@ test.describe('moderation', () => {
     await panel.getByTitle('Close').click()
     await expect(column.getByText('alice stays')).toBeVisible()
     await expect(column.getByText('bob says hi')).toHaveCount(0)
+  })
+})
+
+test.describe('language filters', () => {
+  test('feeds and searches show only the chosen languages, and Home shows everything', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const english = makePost(alice, 'a post in English', { langs: ['en-GB'] })
+    const japanese = makePost(bob, 'a post in Japanese', { langs: ['ja'] })
+    const unsaid = makePost(bob, 'a post that does not say')
+    fake.timeline = [english, japanese]
+    fake.searchResults = [english, japanese, unsaid]
+    const search = { id: 'search', kind: 'search', title: 'cats', query: 'cats' }
+    await start(context, fake, undefined, [HOME, search])
+    await page.goto('./')
+    const [home, results] = [page.locator('section.column').nth(0), page.locator('section.column').nth(1)]
+    await expect(results.getByText('a post in Japanese')).toBeVisible()
+
+    await page.getByRole('button', { name: 'Languages' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Languages' })
+    await dialog.getByLabel('English').check()
+    await dialog.getByRole('button', { name: 'Save' }).click()
+
+    await expect(results.getByText('a post in Japanese')).toHaveCount(0)
+    await expect(results.getByText('a post in English')).toBeVisible()
+    await expect(results.getByText('a post that does not say')).toBeVisible()
+    await expect(home.getByText('a post in Japanese')).toBeVisible()
+
+    // The choice is kept for next time.
+    await page.reload()
+    await expect(results.getByText('a post in English')).toBeVisible()
+    await expect(results.getByText('a post in Japanese')).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Languages' }).click()
+    await dialog.getByRole('button', { name: 'Show all' }).click()
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect(results.getByText('a post in Japanese')).toBeVisible()
+  })
+
+  test('says so when every post in a column is in another language', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const feed = 'at://did:plc:someone/app.bsky.feed.generator/news'
+    fake.feeds.set(feed, [makePost(bob, 'nur auf Deutsch', { langs: ['de'] })])
+    await context.addInitScript(() => localStorage.setItem('skydeck.languages', '["en"]'))
+    await start(context, fake, undefined, [{ id: 'news', kind: 'feed', title: 'News', feed }])
+    const column = await open(page)
+
+    await expect(column.getByText('No posts here in your chosen languages yet.')).toBeVisible()
+    await expect(column.getByText('nur auf Deutsch')).toHaveCount(0)
   })
 })
 

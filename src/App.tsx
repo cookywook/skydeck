@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AppBskyFeedDefs } from '@atproto/api'
 import { Column } from './components/Column'
-import { AddColumn, Composer, Login } from './components/Dialogs'
+import { AddColumn, Composer, Languages, Login } from './components/Dialogs'
 import { Lightbox, type MediaView } from './components/Lightbox'
 import { Ctx, useSessionStatus, type Session } from './hooks'
 import type { ColumnConfig } from './lib/columns'
 import { alertsEnabled, alertsSupported, setAlertsEnabled } from './lib/alerts'
 import { isMuted, setMuted } from './lib/chime'
 import { defaultModerationOpts, loadModerationOpts, type AccountOverrides } from './lib/moderation'
+import { exportedLanguages, loadLanguages, saveLanguages } from './lib/languages'
 import { statusMessage } from './lib/session'
 import { exportColumns, loadColumns, parseColumns, saveApiKey, saveColumns } from './lib/settings'
 
@@ -20,6 +21,8 @@ export function App({ session }: { session: Session }) {
   const [columns, setColumns] = useState<ColumnConfig[]>(() => loadColumns(localStorage))
   const [draft, setDraft] = useState<Draft | null>(null)
   const [adding, setAdding] = useState(false)
+  const [choosingLanguages, setChoosingLanguages] = useState(false)
+  const [languages, setLanguages] = useState<string[]>(() => loadLanguages(localStorage))
   const [notice, setNotice] = useState('')
   const [muted, setMutedState] = useState(isMuted)
   const [alerts, setAlertsState] = useState(alertsEnabled)
@@ -29,6 +32,7 @@ export function App({ session }: { session: Session }) {
   const fileInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => saveColumns(localStorage, columns), [columns])
+  useEffect(() => saveLanguages(localStorage, languages), [languages])
 
   // Moderation settings are changed in Bluesky's own app, so they are re-read now and then.
   useEffect(() => {
@@ -69,8 +73,9 @@ export function App({ session }: { session: Session }) {
       accounts,
       setAccount: (did: string, change: { muted?: boolean; blocking?: string }) =>
         setAccounts((old) => new Map(old).set(did, { ...old.get(did), ...change })),
+      languages,
     }),
-    [session, moderation, accounts],
+    [session, moderation, accounts, languages],
   )
 
   if (status === 'loading') return <p className="splash muted">Connecting…</p>
@@ -92,7 +97,7 @@ export function App({ session }: { session: Session }) {
   }
 
   const download = () => {
-    const url = URL.createObjectURL(new Blob([exportColumns(columns)], { type: 'application/json' }))
+    const url = URL.createObjectURL(new Blob([exportColumns(columns, languages)], { type: 'application/json' }))
     const a = document.createElement('a')
     a.href = url
     a.download = 'skydeck-columns.json'
@@ -103,7 +108,11 @@ export function App({ session }: { session: Session }) {
   const importFile = async (file: File | undefined) => {
     if (!file) return
     try {
-      setColumns(parseColumns(await file.text()))
+      const text = await file.text()
+      setColumns(parseColumns(text))
+      // Files exported before language filters existed leave the current choice alone.
+      const langs = exportedLanguages(text)
+      if (langs) setLanguages(langs)
       setNotice('')
     } catch (e) {
       setNotice(e instanceof Error ? e.message : 'Could not read that file.')
@@ -131,6 +140,15 @@ export function App({ session }: { session: Session }) {
             }}
           >
             {muted ? '🔕' : '🔔'}
+          </button>
+          <button
+            type="button"
+            title={languages.length ? `Feeds and searches show: ${languages.join(', ')}` : 'Feeds and searches show every language'}
+            aria-label="Languages"
+            className={languages.length ? '' : 'dim'}
+            onClick={() => setChoosingLanguages(true)}
+          >
+            🌐
           </button>
           {alertsSupported() && (
             <button
@@ -191,6 +209,9 @@ export function App({ session }: { session: Session }) {
         {media && <Lightbox media={media} onClose={() => setMedia(null)} />}
         {draft && <Composer replyTo={draft.replyTo} quote={draft.quote} onClose={() => setDraft(null)} />}
         {adding && <AddColumn onAdd={(c) => setColumns((cols) => [...cols, c])} onClose={() => setAdding(false)} />}
+        {choosingLanguages && (
+          <Languages chosen={languages} onSave={setLanguages} onClose={() => setChoosingLanguages(false)} />
+        )}
         {status === 'expired' && <Login session={session} expired />}
       </div>
     </Ctx.Provider>

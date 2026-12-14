@@ -1049,3 +1049,27 @@ button.danger {
   color: #1f0906;
   font-weight: 600;
 }
+
+.languages {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 6px 12px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.modal label.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.modal label.check input {
+  width: auto;
+}
+
+.buttons .show-all {
+  margin-right: auto;
+}

@@ -35,6 +35,8 @@ export interface AppContext {
   /** Mutes and blocks made in this window, applied before Bluesky's next answer reflects them. */
   accounts: AccountOverrides
   setAccount(did: string, change: { muted?: boolean; blocking?: string }): void
+  /** The languages feed and search columns show, as base codes ("en"); empty shows every language. */
+  languages: readonly string[]
 }
 
 export const Ctx = createContext<AppContext | null>(null)
