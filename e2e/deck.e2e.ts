@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
-import { FakeBluesky, makePost, person, type Post } from './fake-bluesky'
+import { FakeBluesky, ME, makePost, person, type Post } from './fake-bluesky'
 
 const alice = person('alice')
 const bob = person('bob')
@@ -207,6 +207,88 @@ test.describe('post actions', () => {
     await post.getByRole('menuitem', { name: 'Undo repost' }).click()
     await expect(button).not.toHaveClass(/on repost/)
     expect(fake.calls).toContain('com.atproto.repo.deleteRecord')
+  })
+})
+
+test.describe('blocking and reporting from a post', () => {
+  test('blocks the author after asking, and their posts leave the column', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(bob, 'bob is rude'), makePost(alice, 'alice stays')]
+    await start(context, fake)
+    const column = await open(page)
+
+    const post = column.locator('.post', { hasText: 'bob is rude' })
+    await post.getByTitle('More options').click()
+    await post.getByRole('menuitem', { name: 'Block @bob.test' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Block @bob.test?' })
+    await dialog.getByRole('button', { name: 'Block' }).click()
+
+    await expect(dialog).toHaveCount(0)
+    await expect(column.getByText('bob is rude')).toHaveCount(0)
+    await expect(column.getByText('alice stays')).toBeVisible()
+    expect(fake.records).toContainEqual({
+      collection: 'app.bsky.graph.block',
+      record: expect.objectContaining({ subject: bob.did }),
+    })
+  })
+
+  test('cancelling the block leaves everything as it was', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(bob, 'bob again')]
+    await start(context, fake)
+    const column = await open(page)
+
+    const post = column.locator('.post', { hasText: 'bob again' })
+    await post.getByTitle('More options').click()
+    await post.getByRole('menuitem', { name: 'Block @bob.test' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(column.getByText('bob again')).toBeVisible()
+    // The click inside the dialog did not fall through to the post and open the thread.
+    await expect(column.locator('.panel')).toHaveCount(0)
+    expect(fake.records).toHaveLength(0)
+  })
+
+  test('reports a post to Bluesky’s moderators', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const spam = makePost(bob, 'buy my coins')
+    fake.timeline = [spam]
+    await start(context, fake)
+    const column = await open(page)
+
+    const post = column.locator('.post', { hasText: 'buy my coins' })
+    await post.getByTitle('More options').click()
+    await post.getByRole('menuitem', { name: 'Report post' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Report post' })
+    await expect(dialog.getByRole('button', { name: 'Send report' })).toBeDisabled()
+    await dialog.getByRole('radio', { name: /Spam/ }).check()
+    await dialog.getByLabel('Details (optional)').fill('crypto scam')
+    await dialog.getByRole('button', { name: 'Send report' }).click()
+
+    await expect(page.getByRole('dialog', { name: 'Report sent' })).toBeVisible()
+    expect(fake.reports).toEqual([
+      {
+        body: {
+          reasonType: 'com.atproto.moderation.defs#reasonSpam',
+          reason: 'crypto scam',
+          subject: { $type: 'com.atproto.repo.strongRef', uri: spam.uri, cid: spam.cid },
+        },
+        proxy: 'did:plc:ar7c4by46qjdydhdevvrndac#atproto_labeler',
+      },
+    ])
+    await page.getByRole('button', { name: 'Done' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  })
+
+  test('offers no block or report on your own posts', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost({ ...ME }, 'my own post')]
+    await start(context, fake)
+    const column = await open(page)
+
+    await expect(column.getByText('my own post')).toBeVisible()
+    await expect(column.locator('.post', { hasText: 'my own post' }).getByTitle('More options')).toHaveCount(0)
   })
 })
 

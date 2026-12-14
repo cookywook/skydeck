@@ -684,6 +684,57 @@ button.who.inline .avatar {
   color: var(--text);
 }
 
+.menu.end {
+  left: auto;
+  right: 6px;
+}
+
+.menu button.danger-text {
+  color: var(--error);
+}
+
+.actions .more {
+  margin-left: auto;
+  min-width: 0;
+}
+
+.actions .more svg {
+  stroke-width: 3;
+}
+
+.reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.reasons legend {
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.modal label.reason {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.modal label.reason input {
+  width: auto;
+  margin-top: 3px;
+}
+
+.reason > span {
+  display: flex;
+  flex-direction: column;
+}
+
 .actions .error {
   font-size: 12px;
 }
