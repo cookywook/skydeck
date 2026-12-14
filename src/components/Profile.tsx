@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { RichText, type AppBskyActorDefs } from '@atproto/api'
 import { useApp } from '../hooks'
 import { feedItem, type Item } from '../lib/columns'
+import { blockAccount } from '../lib/report'
 import { Body, PostCard, displayName } from './PostCard'
 
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
@@ -107,11 +108,7 @@ function ModerationButtons({ profile, onChange }: { profile: Detailed; onChange(
 
   const block = () =>
     change({ blocking: 'pending' }, async () => {
-      const { uri } = await agent.app.bsky.graph.block.create(
-        { repo: me() },
-        { subject: profile.did, createdAt: new Date().toISOString() },
-      )
-      return { blocking: uri }
+      return { blocking: await blockAccount(agent, me(), profile.did) }
     })
 
   const unblock = (uri: string) =>

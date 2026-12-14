@@ -74,6 +74,8 @@ export class FakeBluesky {
   calls: string[] = []
   /** The records the page created, as it sent them. */
   records: { collection: string; record: Record<string, any> }[] = []
+  /** The reports the page sent, with the service each was addressed to. */
+  reports: { body: Record<string, any>; proxy?: string }[] = []
 
   /** Issues a login and returns the session as skydeck stores it. */
   issueSession() {
@@ -180,6 +182,11 @@ export class FakeBluesky {
       }
       case 'com.atproto.repo.deleteRecord':
         return json({})
+      case 'com.atproto.moderation.createReport': {
+        const body = route.request().postDataJSON() as Record<string, any>
+        this.reports.push({ body, proxy: route.request().headers()['atproto-proxy'] })
+        return json({ id: this.reports.length, ...body, reportedBy: ME.did, createdAt: at(0) })
+      }
       case 'app.bsky.graph.muteActor':
       case 'app.bsky.graph.unmuteActor':
         return route.fulfill({ status: 200, headers: cors })

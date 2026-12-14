@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react'
-import { RichText, type AppBskyFeedDefs } from '@atproto/api'
+import { RichText, type AppBskyActorDefs, type AppBskyFeedDefs } from '@atproto/api'
 import { useApp, type Session } from '../hooks'
 import { parseFeedRef, type ColumnConfig } from '../lib/columns'
 import { MAX_IMAGES, postEmbed, prepareImage, type PreparedImage } from '../lib/images'
 import { BLUESKY_SERVICE, serviceHost } from '../lib/service'
 import { loadApiKey, newId, saveApiKey } from '../lib/settings'
+import { blockAccount, REPORT_DETAILS_MAX, REPORT_REASONS, reportPost, type ReportReason } from '../lib/report'
 import { Avatar, displayName } from './PostCard'
 
 const MAX_GRAPHEMES = 300
@@ -43,7 +44,7 @@ interface ModalProps {
   children: ReactNode
 }
 
-function Modal({ title, onClose, onFiles, children }: ModalProps) {
+export function Modal({ title, onClose, onFiles, children }: ModalProps) {
   useEscape(onClose)
   const takesFiles = (e: DragEvent) => !!onFiles && e.dataTransfer.types.includes('Files')
   return (
@@ -532,6 +533,122 @@ export function AddColumn({ onAdd, onClose }: { onAdd(c: ColumnConfig): void; on
           </button>
           <button type="submit" className="primary" disabled={busy}>
             Add
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+/**
+ * Asks before blocking, since a block also cuts the other person off from you. Their
+ * posts leave the columns as soon as it is confirmed, and come back if Bluesky refuses.
+ */
+export function BlockDialog({ author, onClose }: { author: AppBskyActorDefs.ProfileViewBasic; onClose(): void }) {
+  const { session, setAccount } = useApp()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const block = async () => {
+    if (!session.did) return
+    setBusy(true)
+    setError('')
+    setAccount(author.did, { blocking: 'pending' })
+    try {
+      setAccount(author.did, { blocking: await blockAccount(session.agent, session.did, author.did) })
+      onClose()
+    } catch (err) {
+      setAccount(author.did, { blocking: author.viewer?.blocking })
+      setError(errorText(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title={`Block @${author.handle}?`} onClose={onClose}>
+      <p>
+        Neither of you will see the other’s posts, and they cannot reply to you or follow you. You can unblock them
+        from their profile.
+      </p>
+      {error && <p className="error">{error}</p>}
+      <div className="buttons">
+        <button type="button" onClick={onClose}>
+          Cancel
+        </button>
+        <button type="button" className="danger" disabled={busy} onClick={block}>
+          Block
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
+/** Reports a post to Bluesky's moderation team. */
+export function ReportDialog({ post, onClose }: { post: AppBskyFeedDefs.PostView; onClose(): void }) {
+  const { session } = useApp()
+  const [reason, setReason] = useState<ReportReason>()
+  const [details, setDetails] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [sent, setSent] = useState(false)
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!reason) return
+    setBusy(true)
+    setError('')
+    try {
+      await reportPost(session.agent, post, reason, details)
+      setSent(true)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (sent) {
+    return (
+      <Modal title="Report sent" onClose={onClose}>
+        <p>Thank you. Bluesky’s moderators will look at the post.</p>
+        <div className="buttons">
+          <button type="button" className="primary" autoFocus onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </Modal>
+    )
+  }
+
+  return (
+    <Modal title="Report post" onClose={onClose}>
+      <form onSubmit={submit}>
+        <p className="muted small">
+          Post by @{post.author.handle}. The report goes to Bluesky’s moderators; @{post.author.handle} is not told who sent it.
+        </p>
+        <fieldset className="reasons">
+          <legend>Why are you reporting it?</legend>
+          {REPORT_REASONS.map((r) => (
+            <label key={r.type} className="reason">
+              <input type="radio" name="reason" value={r.type} checked={reason === r.type} onChange={() => setReason(r.type)} />
+              <span>
+                {r.label}
+                <span className="muted small">{r.hint}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        <label>
+          Details (optional)
+          <textarea rows={3} maxLength={REPORT_DETAILS_MAX} value={details} onChange={(e) => setDetails(e.target.value)} />
+        </label>
+        {error && <p className="error">{error}</p>}
+        <div className="buttons">
+          <button type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="primary" disabled={busy || !reason}>
+            Send report
           </button>
         </div>
       </form>

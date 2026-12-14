@@ -18,6 +18,7 @@ Sign in separately on each device. Each one then holds its own login, so they ca
 - **⤓ / ⤒** export and import your columns as a JSON file, to copy them to another device.
 - Like, repost and reply from any post; **✎** writes a new post (⌘/Ctrl + Enter sends).
 - Click a post to read the whole conversation. Long branches fold, and **Show more** opens them.
+- **⋯** on a post mutes or blocks its author, or reports the post to Bluesky's moderators.
 - Mute or block from someone's profile. Your moderation settings from Bluesky (content labels,
   labelers you subscribe to, muted words and hidden posts) apply here too: what Bluesky would hide
   is left out of columns, and folded with the reason in a thread or profile you opened.
