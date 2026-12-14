@@ -563,8 +563,9 @@ export function Languages({ chosen, onSave, onClose }: { chosen: readonly string
     <Modal title="Languages" onClose={onClose}>
       <form onSubmit={submit}>
         <p className="muted">
-          Feed and search columns show only posts in the languages ticked here, and posts that do not say their language.
-          Home and Notifications show everything. Tick none to see every language.
+          Feed and search columns show only posts in the languages ticked here. A post that does not say its
+          language is judged by its text, and kept when that is too short to tell. Home and Notifications show
+          everything. Tick none to see every language.
         </p>
         <div className="languages">
           {offered.map((code) => (
