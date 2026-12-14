@@ -5,6 +5,7 @@ import { parseFeedRef, type ColumnConfig } from '../lib/columns'
 import { MAX_IMAGES, postEmbed, prepareImage, type PreparedImage } from '../lib/images'
 import { BLUESKY_SERVICE, serviceHost } from '../lib/service'
 import { loadApiKey, newId, saveApiKey } from '../lib/settings'
+import { cleanLanguages, COMMON_LANGUAGES, languageName } from '../lib/languages'
 import { blockAccount, REPORT_DETAILS_MAX, REPORT_REASONS, reportPost, type ReportReason } from '../lib/report'
 import { Avatar, displayName } from './PostCard'
 
@@ -533,6 +534,59 @@ export function AddColumn({ onAdd, onClose }: { onAdd(c: ColumnConfig): void; on
           </button>
           <button type="submit" className="primary" disabled={busy}>
             Add
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+/**
+ * Chooses which languages feed and search columns show. Bluesky keeps its own choice in its app
+ * rather than in your account, so it cannot be read from there and is chosen again here.
+ */
+export function Languages({ chosen, onSave, onClose }: { chosen: readonly string[]; onSave(l: string[]): void; onClose(): void }) {
+  const [picked, setPicked] = useState<string[]>([...chosen])
+  const [other, setOther] = useState('')
+  // Codes chosen earlier that are not in the usual list still get a box, so they can be unticked.
+  const offered = [...COMMON_LANGUAGES, ...picked.filter((l) => !COMMON_LANGUAGES.includes(l))]
+  const toggle = (code: string, on: boolean) =>
+    setPicked((p) => (on ? [...p.filter((l) => l !== code), code] : p.filter((l) => l !== code)))
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    onSave(cleanLanguages([...picked, ...other.split(/[\s,]+/)]))
+    onClose()
+  }
+
+  return (
+    <Modal title="Languages" onClose={onClose}>
+      <form onSubmit={submit}>
+        <p className="muted">
+          Feed and search columns show only posts in the languages ticked here, and posts that do not say their language.
+          Home and Notifications show everything. Tick none to see every language.
+        </p>
+        <div className="languages">
+          {offered.map((code) => (
+            <label key={code} className="check">
+              <input type="checkbox" checked={picked.includes(code)} onChange={(e) => toggle(code, e.target.checked)} />
+              {languageName(code)}
+            </label>
+          ))}
+        </div>
+        <label>
+          Other languages
+          <input value={other} onChange={(e) => setOther(e.target.value)} placeholder="codes such as gd, eu" />
+        </label>
+        <div className="buttons">
+          <button type="button" className="show-all" onClick={() => setPicked([])}>
+            Show all
+          </button>
+          <button type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="primary">
+            Save
           </button>
         </div>
       </form>

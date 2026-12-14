@@ -27,14 +27,14 @@ export const person = (name: string, extra: Partial<Author> = {}): Author => ({
   ...extra,
 })
 
-export function makePost(author: Author, text: string, opts: { labels?: string[]; replyCount?: number; minutesAgo?: number } = {}) {
+export function makePost(author: Author, text: string, opts: { labels?: string[]; replyCount?: number; minutesAgo?: number; langs?: string[] } = {}) {
   const id = `p${++serial}`
   const uri = `at://${author.did}/app.bsky.feed.post/${id}`
   return {
     uri,
     cid: CID,
     author,
-    record: { $type: 'app.bsky.feed.post', text, createdAt: at(opts.minutesAgo ?? 1) },
+    record: { $type: 'app.bsky.feed.post', text, createdAt: at(opts.minutesAgo ?? 1), ...(opts.langs && { langs: opts.langs }) },
     indexedAt: at(opts.minutesAgo ?? 1),
     replyCount: opts.replyCount ?? 0,
     repostCount: 0,
@@ -68,6 +68,10 @@ export class FakeBluesky {
   threads = new Map<string, { node: ThreadNode; parents: Post[] }>()
   profiles = new Map<string, Author & { followersCount?: number }>()
   authorFeeds = new Map<string, Post[]>()
+  /** Custom feeds by at:// URI. */
+  feeds = new Map<string, Post[]>()
+  /** What every search finds. */
+  searchResults: Post[] = []
   /** When set, every request fails as if the network were down. */
   offline = false
   /** Every XRPC method called, in order. */
@@ -139,6 +143,10 @@ export class FakeBluesky {
     switch (method) {
       case 'app.bsky.feed.getTimeline':
         return json({ feed: this.timeline.map((post) => ({ post })) })
+      case 'app.bsky.feed.getFeed':
+        return json({ feed: (this.feeds.get(q.get('feed')!) ?? []).map((post) => ({ post })) })
+      case 'app.bsky.feed.searchPosts':
+        return json({ posts: this.searchResults })
       case 'app.bsky.notification.listNotifications':
         return json({ notifications: [] })
       case 'app.bsky.feed.getPosts':

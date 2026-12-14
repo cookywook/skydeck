@@ -15,7 +15,9 @@ as app* to give it its own window.
 Sign in separately on each device. Each one then holds its own login, so they cannot invalidate each other.
 
 - **＋** adds a search or feed column (paste a `bsky.app/profile/…/feed/…` link).
-- **⤓ / ⤒** export and import your columns as a JSON file, to copy them to another device.
+- **🌐** chooses which languages feed and search columns show. Posts that do not say their language
+  are still shown, and Home and Notifications always show everything.
+- **⤓ / ⤒** export and import your columns and languages as a JSON file, to copy them to another device.
 - Like, repost and reply from any post; **✎** writes a new post (⌘/Ctrl + Enter sends).
 - Click a post to read the whole conversation. Long branches fold, and **Show more** opens them.
 - **⋯** on a post mutes or blocks its author, or reports the post to Bluesky's moderators.
@@ -30,7 +32,7 @@ Sign in separately on each device. Each one then holds its own login, so they ca
 
 ## What is stored
 
-Everything stays in your browser's local storage: the login tokens Bluesky returns and your column list.
+Everything stays in your browser's local storage: the login tokens Bluesky returns, your column list and your chosen languages.
 The app password is sent only to Bluesky and is not kept. There is no skydeck server; the page is static
 files and talks directly to Bluesky.
 

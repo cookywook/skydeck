@@ -1,6 +1,7 @@
 import { Component, useMemo, useState, type ReactNode } from 'react'
 import { Ctx, useApp, useColumn, useNow } from '../hooks'
 import { itemId, type ColumnConfig } from '../lib/columns'
+import { filterLanguages, filtersLanguages } from '../lib/languages'
 import { NotifCard, PostCard } from './PostCard'
 import { Panel } from './Panel'
 import { Profile } from './Profile'
@@ -67,7 +68,7 @@ export function Column(props: Props) {
 function ColumnView({ config, onMove, onRemove }: Props) {
   const app = useApp()
   const { session } = app
-  const { items, fresh, poll, loadMore, loadingMore, hasMore, refresh, fillGap } = useColumn(session, config)
+  const { items: loaded, fresh, poll, loadMore, loadingMore, hasMore, refresh, fillGap } = useColumn(session, config)
   const now = useNow()
 
   // A clicked post or name opens a thread or profile inside this column. The
@@ -82,7 +83,14 @@ function ColumnView({ config, onMove, onRemove }: Props) {
     [app],
   )
   const view = trail[trail.length - 1]
-  const shown = items.filter((i) => i.kind === 'post' || i.kind === 'notif').length
+  const items = useMemo(
+    () => (filtersLanguages(config) ? filterLanguages(loaded, app.languages) : loaded),
+    [loaded, config, app.languages],
+  )
+  const count = (list: typeof loaded) => list.filter((i) => i.kind === 'post' || i.kind === 'notif').length
+  const shown = count(items)
+  // Posts arrived but none are in the chosen languages: say so, rather than look empty or broken.
+  const allHidden = shown === 0 && count(loaded) > 0
 
   // The health line is the point of this app: a column that has stopped
   // updating must say so rather than quietly showing old posts.
@@ -144,8 +152,10 @@ function ColumnView({ config, onMove, onRemove }: Props) {
                 </div>
               ) : null,
             )}
-            {shown === 0 && poll.lastSuccess && <p className="empty muted">Nothing here yet.</p>}
-            {hasMore && shown > 0 && (
+            {shown === 0 && poll.lastSuccess && (
+              <p className="empty muted">{allHidden ? 'No posts here in your chosen languages yet.' : 'Nothing here yet.'}</p>
+            )}
+            {hasMore && (shown > 0 || allHidden) && (
               <button type="button" className="more" disabled={loadingMore} onClick={loadMore}>
                 {loadingMore ? 'Loading…' : 'Load older'}
               </button>
