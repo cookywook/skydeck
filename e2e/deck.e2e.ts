@@ -195,8 +195,9 @@ test.describe('language filters', () => {
     const english = makePost(alice, 'a post in English', { langs: ['en-GB'] })
     const japanese = makePost(bob, 'a post in Japanese', { langs: ['ja'] })
     const unsaid = makePost(bob, 'a post that does not say')
+    const turkish = makePost(bob, 'Monzo, 9,4 milyar dolar değerleme üzerinden 500 milyon dolar yatırım aldı')
     fake.timeline = [english, japanese]
-    fake.searchResults = [english, japanese, unsaid]
+    fake.searchResults = [english, japanese, unsaid, turkish]
     const search = { id: 'search', kind: 'search', title: 'cats', query: 'cats' }
     await start(context, fake, undefined, [HOME, search])
     await page.goto('./')
@@ -211,6 +212,8 @@ test.describe('language filters', () => {
     await expect(results.getByText('a post in Japanese')).toHaveCount(0)
     await expect(results.getByText('a post in English')).toBeVisible()
     await expect(results.getByText('a post that does not say')).toBeVisible()
+    // Untagged, but plainly Turkish.
+    await expect(results.getByText(/milyar dolar/)).toHaveCount(0)
     await expect(home.getByText('a post in Japanese')).toBeVisible()
 
     // The choice is kept for next time.

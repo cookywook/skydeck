@@ -4,8 +4,9 @@ import type { Entry } from './columns'
 import { cleanLanguages, exportedLanguages, filterLanguages, inLanguages, loadLanguages, saveLanguages } from './languages'
 import { exportColumns } from './settings'
 
-const post = (langs?: unknown) =>
-  ({ uri: `at://x/${String(langs)}`, record: { text: 'hi', ...(langs !== undefined && { langs }) } }) as unknown as AppBskyFeedDefs.PostView
+let serial = 0
+const post = (langs?: unknown, text = 'hi') =>
+  ({ uri: `at://x/${++serial}`, record: { text, ...(langs !== undefined && { langs }) } }) as unknown as AppBskyFeedDefs.PostView
 
 describe('inLanguages', () => {
   it('shows everything when no language is chosen', () => {
@@ -22,9 +23,23 @@ describe('inLanguages', () => {
     expect(inLanguages(post(['ja', 'en']), ['en'])).toBe(true)
   })
 
-  it('shows posts that do not say their language', () => {
+  it('shows posts that do not say their language when their text could be in it', () => {
     expect(inLanguages(post(), ['en'])).toBe(true)
     expect(inLanguages(post([]), ['en'])).toBe(true)
+    // Short English the detector cannot place stays.
+    for (const text of ['Monzo app is down again?', 'great news for monzo', 'Monzo is hiring engineers in London'])
+      expect(inLanguages(post(undefined, text), ['en'])).toBe(true)
+  })
+
+  it('hides a post that does not say its language when its text is clearly another one', () => {
+    const turkish = 'Monzo, 9,4 milyar dolar değerleme üzerinden 500 milyon dolar yatırım aldı'
+    expect(inLanguages(post(undefined, turkish), ['en'])).toBe(false)
+    expect(inLanguages(post(undefined, turkish), ['en', 'tr'])).toBe(true)
+    expect(inLanguages(post(undefined, 'Just switched to Monzo and honestly the app is so much better than my old bank'), ['en'])).toBe(true)
+  })
+
+  it('trusts the language a post says it is in', () => {
+    expect(inLanguages(post(['en'], 'Monzo zebrało 500 milionów dolarów od inwestorów'), ['en'])).toBe(true)
   })
 })
 

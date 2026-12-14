@@ -1,4 +1,5 @@
 import type { AppBskyFeedDefs } from '@atproto/api'
+import { detectAll } from 'tinyld/light'
 import type { ColumnConfig, Item } from './columns'
 
 const KEY = 'skydeck.languages'
@@ -28,13 +29,46 @@ export function filtersLanguages(c: ColumnConfig): boolean {
 }
 
 /**
- * Whether a post is in one of the chosen languages. No choice shows everything, and so does a
- * post that does not say its language, since many apps leave it out and hiding those would hide too much.
+ * How sure the detector must be before an untagged post is hidden. Short English posts score well
+ * under this (often as Dutch or Polish), while a sentence in Turkish, Spanish or Japanese scores near 1.
+ */
+const SURE = 0.5
+
+/** Detected languages are kept per post: a column is redrawn on every poll, and the text never changes. */
+const guesses = new Map<string, string | null>()
+
+/**
+ * The language a post's text is clearly in, or null when the detector is not sure. Used only for
+ * posts that do not say their language, which is common for posts made by automated sharing tools.
+ */
+export function guessLanguage(text: string): string | null {
+  const top = text.trim() ? detectAll(text)[0] : undefined
+  return top && top.accuracy >= SURE ? top.lang : null
+}
+
+function guessFor(post: AppBskyFeedDefs.PostView): string | null {
+  let guess = guesses.get(post.uri)
+  if (guess === undefined) {
+    const text = (post.record as { text?: unknown }).text
+    guess = typeof text === 'string' ? guessLanguage(text) : null
+    if (guesses.size > 5000) guesses.clear()
+    guesses.set(post.uri, guess)
+  }
+  return guess
+}
+
+/**
+ * Whether a post is in one of the chosen languages. No choice shows everything. A post that does not
+ * say its language is hidden only when its text is clearly in another one, so a short or mixed post
+ * that the detector cannot place is still shown.
  */
 export function inLanguages(post: AppBskyFeedDefs.PostView, chosen: readonly string[]): boolean {
   if (!chosen.length) return true
   const langs = (post.record as { langs?: unknown }).langs
-  if (!Array.isArray(langs) || !langs.length) return true
+  if (!Array.isArray(langs) || !langs.length) {
+    const guess = guessFor(post)
+    return !guess || chosen.includes(guess)
+  }
   return langs.some((l) => typeof l === 'string' && chosen.includes(baseLanguage(l)))
 }
 

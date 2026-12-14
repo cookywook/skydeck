@@ -15,8 +15,9 @@ as app* to give it its own window.
 Sign in separately on each device. Each one then holds its own login, so they cannot invalidate each other.
 
 - **＋** adds a search or feed column (paste a `bsky.app/profile/…/feed/…` link).
-- **🌐** chooses which languages feed and search columns show. Posts that do not say their language
-  are still shown, and Home and Notifications always show everything.
+- **🌐** chooses which languages feed and search columns show. A post that does not say its language
+  is judged by its text, in the browser, and kept when that is too short to tell. Home and Notifications
+  always show everything.
 - **⤓ / ⤒** export and import your columns and languages as a JSON file, to copy them to another device.
 - Like, repost and reply from any post; **✎** writes a new post (⌘/Ctrl + Enter sends).
 - Click a post to read the whole conversation. Long branches fold, and **Show more** opens them.
