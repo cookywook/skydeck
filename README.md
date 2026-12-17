@@ -70,10 +70,9 @@ npm run build
 
 - `src/lib/session.ts` owns the login, including recovery when a refresh token is rejected.
 - `src/lib/poller.ts` is the polling loop and the wake-from-sleep detection.
-- `src/lib/fetchTimeout.ts` puts a time limit on every request to Bluesky, so one stuck request cannot hold up the rest.
 - `src/lib/columns.ts` fetches and shapes each kind of column.
 - `src/lib/moderation.ts` applies your Bluesky moderation settings to posts.
 - `e2e/fake-bluesky.ts` stands in for Bluesky in the browser tests, with single-use refresh tokens
-  a switchable network and requests that never get an answer, so the tests can check that a column never goes quietly stale.
+  and a switchable network, so the tests can check that a column never goes quietly stale.
 
 Pushing to `main` runs the tests and deploys to GitHub Pages.

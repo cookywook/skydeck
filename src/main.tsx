@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client'
 import { AtpAgent } from '@atproto/api'
 import { App } from './App'
 import { armChime } from './lib/chime'
-import { withTimeout } from './lib/fetchTimeout'
 import { SessionManager, SessionStore } from './lib/session'
 import './styles.css'
 
@@ -14,7 +13,7 @@ const SERVICE = __SKYDECK_SERVICE__
 
 const session = new SessionManager(
   new SessionStore(localStorage),
-  (persistSession) => new AtpAgent({ service: SERVICE, persistSession, fetch: withTimeout() }),
+  (persistSession) => new AtpAgent({ service: SERVICE, persistSession }),
   (agent, tokens) => {
     agent.sessionManager.session = tokens
   },
