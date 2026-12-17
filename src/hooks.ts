@@ -17,6 +17,7 @@ import { showAlert } from './lib/alerts'
 import { playChime } from './lib/chime'
 import { Poller, watchWake, type PollState } from './lib/poller'
 import type { AccountOverrides } from './lib/moderation'
+import type { SpoilerShield } from './lib/spoilers'
 import { statusMessage, type SessionManager, type SessionStatus } from './lib/session'
 import type { MediaView } from './components/Lightbox'
 
@@ -37,6 +38,8 @@ export interface AppContext {
   setAccount(did: string, change: { muted?: boolean; blocking?: string }): void
   /** The languages feed and search columns show, as base codes ("en"); empty shows every language. */
   languages: readonly string[]
+  /** Spoiler shields still running: posts on these topics are folded everywhere. */
+  spoilers: readonly SpoilerShield[]
 }
 
 export const Ctx = createContext<AppContext | null>(null)

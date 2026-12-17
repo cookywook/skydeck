@@ -265,6 +265,51 @@ test.describe('language filters', () => {
   })
 })
 
+test.describe('spoilers', () => {
+  test('folds posts on a topic until the shield ends, and Show opens one', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(alice, 'Doctor Doom was behind it all along'), makePost(bob, 'nothing to do with films')]
+    await start(context, fake)
+    const column = await open(page)
+    await expect(column.getByText('Doctor Doom was behind it all along')).toBeVisible()
+
+    await page.getByRole('button', { name: 'Spoilers' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Spoilers' })
+    await dialog.getByLabel('Topic').fill('Avengers: Doomsday')
+    await dialog.getByLabel('Other words that give it away').fill('Doctor Doom, Doomsday')
+    await dialog.getByLabel('For').selectOption({ label: '1 week' })
+    await dialog.getByRole('button', { name: 'Hide spoilers' }).click()
+    await expect(dialog.getByText(/^Until /)).toBeVisible()
+    await dialog.getByRole('button', { name: 'Done' }).click()
+
+    await expect(column.getByText('Doctor Doom was behind it all along')).toHaveCount(0)
+    await expect(column.getByText('nothing to do with films')).toBeVisible()
+    const fold = column.locator('.post.folded', { hasText: 'Possible spoiler: Avengers: Doomsday' })
+
+    // Still hidden after a reload, since the shield is kept until it ends.
+    await page.reload()
+    await expect(fold).toBeVisible()
+    await fold.getByRole('button', { name: 'Show' }).click()
+    await expect(column.getByText('Doctor Doom was behind it all along')).toBeVisible()
+  })
+
+  test('lets the posts back once the shield has ended', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(alice, 'Doomsday ending explained')]
+    await context.addInitScript(() =>
+      localStorage.setItem(
+        'skydeck.spoilers',
+        JSON.stringify([{ id: 'x', topic: 'Avengers: Doomsday', words: ['Doomsday'], until: Date.now() + 5000 }]),
+      ),
+    )
+    await start(context, fake)
+    const column = await open(page)
+
+    await expect(column.locator('.post.folded', { hasText: 'Possible spoiler' })).toBeVisible()
+    await expect(column.getByText('Doomsday ending explained')).toBeVisible({ timeout: 15_000 })
+  })
+})
+
 test.describe('post actions', () => {
   test('reposts from the repost button menu, and undoes it', async ({ context, page }) => {
     const fake = new FakeBluesky()
