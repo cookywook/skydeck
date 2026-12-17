@@ -76,6 +76,8 @@ export class FakeBluesky {
   offline = false
   /** Methods that get no answer at all, as on a connection that died during sleep. */
   stalled = new Set<string>()
+  /** How many requests have been left unanswered. */
+  stalledCalls = 0
   /** Every XRPC method called, in order. */
   calls: string[] = []
   /** The records the page created, as it sent them. */
@@ -118,7 +120,7 @@ export class FakeBluesky {
     }
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
     // Left unanswered: the page has to give up on the request itself.
-    if (this.stalled.has(method)) return
+    if (this.stalled.has(method)) return void this.stalledCalls++
     this.calls.push(method)
     const auth = route.request().headers()['authorization']?.replace('Bearer ', '') ?? ''
     const json = (body: unknown, status = 200) =>

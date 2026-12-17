@@ -126,6 +126,8 @@ test.describe('a column never goes quietly stale', () => {
     fake.expireAccess()
     fake.stalled.add('com.atproto.server.refreshSession')
     await refresh(page)
+    // The page's clock only moves when told to, so wait for the renewal to be under way first.
+    await expect.poll(() => fake.stalledCalls).toBeGreaterThan(0)
     await page.clock.runFor(25_000)
     await expect(column.locator('.health.error')).toContainText('Cannot reach Bluesky')
 
