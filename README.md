@@ -18,7 +18,11 @@ Sign in separately on each device. Each one then holds its own login, so they ca
 - **🌐** chooses which languages feed and search columns show. A post that does not say its language
   is judged by its text, in the browser, and kept when that is too short to tell. Home and Notifications
   always show everything.
-- **⤓ / ⤒** export and import your columns and languages as a JSON file, to copy them to another device.
+- **🛡** hides spoilers for a topic, such as a film that has just come out, for a few days up to three months.
+  Give the topic and any other words that give it away. Posts that mention them, in their text, image
+  descriptions, link previews or a quoted post, are folded with the topic named, in every column and thread,
+  and desktop alerts leave their text out. **Show** opens one on purpose. The shield ends by itself.
+- **⤓ / ⤒** export and import your columns, languages and spoiler shields as a JSON file, to copy them to another device.
 - Like, repost and reply from any post; **✎** writes a new post (⌘/Ctrl + Enter sends).
 - Click a post to read the whole conversation. Long branches fold, and **Show more** opens them.
 - **⋯** on a post mutes or blocks its author, or reports the post to Bluesky's moderators.
@@ -33,7 +37,7 @@ Sign in separately on each device. Each one then holds its own login, so they ca
 
 ## What is stored
 
-Everything stays in your browser's local storage: the login tokens Bluesky returns, your column list and your chosen languages.
+Everything stays in your browser's local storage: the login tokens Bluesky returns, your column list, your chosen languages and your spoiler shields.
 The app password is sent only to Bluesky and is not kept. There is no skydeck server; the page is static
 files and talks directly to Bluesky.
 
@@ -73,6 +77,7 @@ npm run build
 - `src/lib/fetchTimeout.ts` puts a time limit on every request to Bluesky, so one stuck request cannot hold up the rest.
 - `src/lib/columns.ts` fetches and shapes each kind of column.
 - `src/lib/moderation.ts` applies your Bluesky moderation settings to posts.
+- `src/lib/spoilers.ts` decides which posts a spoiler shield folds.
 - `e2e/fake-bluesky.ts` stands in for Bluesky in the browser tests, with single-use refresh tokens
   a switchable network and requests that never get an answer, so the tests can check that a column never goes quietly stale.
 

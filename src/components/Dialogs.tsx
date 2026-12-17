@@ -6,6 +6,7 @@ import { MAX_IMAGES, postEmbed, prepareImage, type PreparedImage } from '../lib/
 import { BLUESKY_SERVICE, serviceHost } from '../lib/service'
 import { loadApiKey, newId, saveApiKey } from '../lib/settings'
 import { cleanLanguages, COMMON_LANGUAGES, languageName } from '../lib/languages'
+import { splitWords, type SpoilerShield } from '../lib/spoilers'
 import { blockAccount, REPORT_DETAILS_MAX, REPORT_REASONS, reportPost, type ReportReason } from '../lib/report'
 import { Avatar, displayName } from './PostCard'
 
@@ -588,6 +589,114 @@ export function Languages({ chosen, onSave, onClose }: { chosen: readonly string
           </button>
           <button type="submit" className="primary">
             Save
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+const DAY = 24 * 60 * 60_000
+
+/** How long a new shield lasts. A month covers most of a film's first run in cinemas. */
+const SPOILER_SPANS = [
+  { label: '3 days', days: 3 },
+  { label: '1 week', days: 7 },
+  { label: '2 weeks', days: 14 },
+  { label: '1 month', days: 30 },
+  { label: '3 months', days: 91 },
+]
+
+function endDate(ms: number): string {
+  return new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
+/**
+ * Hides spoilers for a topic until a date. Bluesky's own muted words can expire too, but they hide
+ * posts without saying why; here a post is folded with the topic named, and can be opened on purpose.
+ */
+export function Spoilers({
+  shields,
+  onSave,
+  onClose,
+}: {
+  shields: readonly SpoilerShield[]
+  onSave(s: SpoilerShield[]): void
+  onClose(): void
+}) {
+  const [topic, setTopic] = useState('')
+  const [words, setWords] = useState('')
+  const [days, setDays] = useState(30)
+
+  const add = (e: FormEvent) => {
+    e.preventDefault()
+    if (!topic.trim()) return
+    onSave([...shields, { id: newId(), topic: topic.trim(), words: splitWords(words), until: Date.now() + days * DAY }])
+    setTopic('')
+    setWords('')
+  }
+
+  const extend = (id: string, by: number) =>
+    onSave(shields.map((s) => (s.id === id ? { ...s, until: Math.max(s.until, Date.now()) + by * DAY } : s)))
+
+  return (
+    <Modal title="Spoilers" onClose={onClose}>
+      <p className="muted">
+        Posts that mention a topic here, in their text, image descriptions, link previews or a quoted post, are folded
+        in every column and thread until the date shown. Each one says which topic it may spoil, and Show opens it.
+      </p>
+      {shields.length > 0 && (
+        <ul className="shields">
+          {shields.map((s) => (
+            <li key={s.id}>
+              <div>
+                <strong>{s.topic}</strong>
+                {s.words.length > 0 && <span className="muted"> · {s.words.join(', ')}</span>}
+                <div className="muted">Until {endDate(s.until)}</div>
+              </div>
+              <button type="button" title="Keep hiding for another week" onClick={() => extend(s.id, 7)}>
+                +1 week
+              </button>
+              <button type="button" onClick={() => onSave(shields.filter((x) => x.id !== s.id))}>
+                Stop
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={add}>
+        <label>
+          Topic
+          <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Avengers: Doomsday" required />
+        </label>
+        <label>
+          Other words that give it away
+          <input
+            value={words}
+            onChange={(e) => setWords(e.target.value)}
+            placeholder="Doomsday, Doctor Doom, #MCU"
+          />
+        </label>
+        <p className="muted small">
+          Separate them with commas. Whole words only, so “Doom” does not catch “doomscrolling”. A phrase also matches
+          as a hashtag, so “Avengers Doomsday” catches #AvengersDoomsday.
+        </p>
+        <label>
+          For
+          <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            {SPOILER_SPANS.map((o) => (
+              <option key={o.days} value={o.days}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="buttons">
+          <button type="button" onClick={onClose}>
+            Done
+          </button>
+          <button type="submit" className="primary" disabled={!topic.trim()}>
+            Hide spoilers
           </button>
         </div>
       </form>

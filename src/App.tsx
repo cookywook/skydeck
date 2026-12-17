@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AppBskyFeedDefs } from '@atproto/api'
 import { Column } from './components/Column'
-import { AddColumn, Composer, Languages, Login } from './components/Dialogs'
+import { AddColumn, Composer, Languages, Login, Spoilers } from './components/Dialogs'
 import { Lightbox, type MediaView } from './components/Lightbox'
 import { Ctx, useSessionStatus, type Session } from './hooks'
 import type { ColumnConfig } from './lib/columns'
-import { alertsEnabled, alertsSupported, setAlertsEnabled } from './lib/alerts'
+import { alertsEnabled, alertsSupported, setAlertSpoilers, setAlertsEnabled } from './lib/alerts'
 import { isMuted, setMuted } from './lib/chime'
 import { defaultModerationOpts, loadModerationOpts, type AccountOverrides } from './lib/moderation'
 import { exportedLanguages, loadLanguages, saveLanguages } from './lib/languages'
 import { statusMessage } from './lib/session'
+import { activeShields, exportedShields, loadShields, nextEnd, saveShields, type SpoilerShield } from './lib/spoilers'
 import { exportColumns, loadColumns, parseColumns, saveApiKey, saveColumns } from './lib/settings'
 
 const MODERATION_REFRESH_MS = 30 * 60_000
@@ -23,6 +24,8 @@ export function App({ session }: { session: Session }) {
   const [adding, setAdding] = useState(false)
   const [choosingLanguages, setChoosingLanguages] = useState(false)
   const [languages, setLanguages] = useState<string[]>(() => loadLanguages(localStorage))
+  const [choosingSpoilers, setChoosingSpoilers] = useState(false)
+  const [shields, setShields] = useState<SpoilerShield[]>(() => loadShields(localStorage))
   const [notice, setNotice] = useState('')
   const [muted, setMutedState] = useState(isMuted)
   const [alerts, setAlertsState] = useState(alertsEnabled)
@@ -33,6 +36,19 @@ export function App({ session }: { session: Session }) {
 
   useEffect(() => saveColumns(localStorage, columns), [columns])
   useEffect(() => saveLanguages(localStorage, languages), [languages])
+  useEffect(() => {
+    saveShields(localStorage, shields)
+    setAlertSpoilers(shields)
+  }, [shields])
+
+  // A shield ends by itself: at its end date it is dropped, and the posts it held back come out.
+  useEffect(() => {
+    const end = nextEnd(shields, Date.now())
+    if (end === undefined) return
+    // Timers longer than about 24 days overflow, so a long shield is checked again later instead.
+    const timer = setTimeout(() => setShields((s) => activeShields(s, Date.now())), Math.min(end - Date.now(), 2 ** 31 - 1))
+    return () => clearTimeout(timer)
+  }, [shields])
 
   // Moderation settings are changed in Bluesky's own app, so they are re-read now and then.
   useEffect(() => {
@@ -74,8 +90,9 @@ export function App({ session }: { session: Session }) {
       setAccount: (did: string, change: { muted?: boolean; blocking?: string }) =>
         setAccounts((old) => new Map(old).set(did, { ...old.get(did), ...change })),
       languages,
+      spoilers: shields,
     }),
-    [session, moderation, accounts, languages],
+    [session, moderation, accounts, languages, shields],
   )
 
   if (status === 'loading') return <p className="splash muted">Connecting…</p>
@@ -97,7 +114,7 @@ export function App({ session }: { session: Session }) {
   }
 
   const download = () => {
-    const url = URL.createObjectURL(new Blob([exportColumns(columns, languages)], { type: 'application/json' }))
+    const url = URL.createObjectURL(new Blob([exportColumns(columns, languages, shields)], { type: 'application/json' }))
     const a = document.createElement('a')
     a.href = url
     a.download = 'skydeck-columns.json'
@@ -113,6 +130,8 @@ export function App({ session }: { session: Session }) {
       // Files exported before language filters existed leave the current choice alone.
       const langs = exportedLanguages(text)
       if (langs) setLanguages(langs)
+      const spoilers = exportedShields(text)
+      if (spoilers) setShields(spoilers)
       setNotice('')
     } catch (e) {
       setNotice(e instanceof Error ? e.message : 'Could not read that file.')
@@ -149,6 +168,19 @@ export function App({ session }: { session: Session }) {
             onClick={() => setChoosingLanguages(true)}
           >
             🌐
+          </button>
+          <button
+            type="button"
+            title={
+              shields.length
+                ? `Hiding spoilers for: ${shields.map((s) => s.topic).join(', ')}`
+                : 'Hide spoilers for a topic'
+            }
+            aria-label="Spoilers"
+            className={shields.length ? '' : 'dim'}
+            onClick={() => setChoosingSpoilers(true)}
+          >
+            🛡
           </button>
           {alertsSupported() && (
             <button
@@ -211,6 +243,9 @@ export function App({ session }: { session: Session }) {
         {adding && <AddColumn onAdd={(c) => setColumns((cols) => [...cols, c])} onClose={() => setAdding(false)} />}
         {choosingLanguages && (
           <Languages chosen={languages} onSave={setLanguages} onClose={() => setChoosingLanguages(false)} />
+        )}
+        {choosingSpoilers && (
+          <Spoilers shields={shields} onSave={setShields} onClose={() => setChoosingSpoilers(false)} />
         )}
         {status === 'expired' && <Login session={session} expired />}
       </div>

@@ -13,6 +13,7 @@ import { useApp, useNow } from '../hooks'
 import { createPortal } from 'react-dom'
 import { BlockDialog, ReportDialog, useEscape } from './Dialogs'
 import { judgePost } from '../lib/moderation'
+import { spoilerTopic } from '../lib/spoilers'
 import { misleadingHost, NOTIF_TEXT, postTime, postUrl, relativeTime, type Author, type Item } from '../lib/columns'
 
 type PostView = AppBskyFeedDefs.PostView
@@ -494,12 +495,15 @@ function Cover({ reason, locked, onShow, className }: { reason: string; locked: 
 /** Memoised: a column re-renders on every poll and clock tick, and most of its posts have not changed. */
 export const PostCard = memo(function PostCard({ item, current, fresh, opened }: PostCardProps) {
   const { post } = item
-  const { moderation, accounts } = useApp()
+  const { moderation, accounts, spoilers } = useApp()
   const verdict = useMemo(
     () => judgePost(post, moderation, opened || current ? 'thread' : 'list', accounts),
     [post, moderation, accounts, opened, current],
   )
+  // Spoilers are folded in threads and profiles too: opening a conversation is no sign of wanting the ending.
+  const spoiler = useMemo(() => spoilerTopic(post, spoilers), [post, spoilers])
   const [unfolded, setUnfolded] = useState(false)
+  const [unspoiled, setUnspoiled] = useState(false)
   const [uncovered, setUncovered] = useState(false)
   const record = post.record as PostRecord
   const href = postUrl(post)
@@ -512,6 +516,16 @@ export const PostCard = memo(function PostCard({ item, current, fresh, opened }:
         reason={verdict.fold}
         locked={verdict.foldLocked}
         onShow={() => setUnfolded(true)}
+      />
+    )
+  }
+  if (spoiler && !unspoiled) {
+    return (
+      <Cover
+        className={`post folded spoiler${current ? ' current' : ''}`}
+        reason={`Possible spoiler: ${spoiler}`}
+        locked={false}
+        onShow={() => setUnspoiled(true)}
       />
     )
   }
