@@ -112,6 +112,31 @@ test.describe('a column never goes quietly stale', () => {
     await expect(column.getByText('back again')).toBeVisible()
     await expect(column.locator('.health.error')).toHaveCount(0)
   })
+
+  test('a stuck login renewal does not stop the columns for good', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(alice, 'before the stall')]
+    await start(context, fake)
+    await page.clock.install()
+    const column = await open(page)
+    await expect(column.getByText('before the stall')).toBeVisible()
+
+    // The access token lapses and the renewal gets no answer, as after a sleep on a dead connection.
+    // Every request waits for that renewal, so until the page gives up on it nothing can update.
+    fake.expireAccess()
+    fake.stalled.add('com.atproto.server.refreshSession')
+    await refresh(page)
+    // The page's clock only moves when told to, so wait for the renewal to be under way first.
+    await expect.poll(() => fake.stalledCalls).toBeGreaterThan(0)
+    await page.clock.runFor(25_000)
+    await expect(column.locator('.health.error')).toContainText('Cannot reach Bluesky')
+
+    fake.stalled.clear()
+    fake.timeline = [makePost(bob, 'after the stall'), ...fake.timeline]
+    await refresh(page)
+    await expect(column.getByText('after the stall')).toBeVisible()
+    await expect(column.locator('.health.error')).toHaveCount(0)
+  })
 })
 
 test.describe('threads', () => {
