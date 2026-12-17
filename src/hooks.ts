@@ -17,7 +17,7 @@ import { showAlert } from './lib/alerts'
 import { playChime } from './lib/chime'
 import { Poller, watchWake, type PollState } from './lib/poller'
 import type { AccountOverrides } from './lib/moderation'
-import type { SessionManager, SessionStatus } from './lib/session'
+import { statusMessage, type SessionManager, type SessionStatus } from './lib/session'
 import type { MediaView } from './components/Lightbox'
 
 export type Session = SessionManager<AtpAgent>
@@ -102,7 +102,15 @@ export function useColumn(session: Session, config: ColumnConfig) {
     const arrivals = config.kind === 'notifications' ? new Arrivals() : null
     const p = new Poller(async () => {
       await session.ensure()
-      const page = await fetchColumn(session.agent, config)
+      let page
+      try {
+        page = await fetchColumn(session.agent, config)
+      } catch (e) {
+        // A request that failed because the login could not be renewed just then carries
+        // Bluesky's "token has expired", which reads as a sign-out; say what is happening.
+        if (session.status === 'offline') throw new Error(statusMessage(session.status))
+        throw e
+      }
       session.noteSuccess()
       if (!live) return
       const added = arrivals?.note(page.items) ?? []

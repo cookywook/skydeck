@@ -74,6 +74,8 @@ export class FakeBluesky {
   searchResults: Post[] = []
   /** When set, every request fails as if the network were down. */
   offline = false
+  /** Methods that get no answer at all, as on a connection that died during sleep. */
+  stalled = new Set<string>()
   /** Every XRPC method called, in order. */
   calls: string[] = []
   /** The records the page created, as it sent them. */
@@ -115,6 +117,8 @@ export class FakeBluesky {
       'access-control-allow-headers': 'authorization, content-type, atproto-accept-labelers, atproto-proxy',
     }
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
+    // Left unanswered: the page has to give up on the request itself.
+    if (this.stalled.has(method)) return
     this.calls.push(method)
     const auth = route.request().headers()['authorization']?.replace('Bearer ', '') ?? ''
     const json = (body: unknown, status = 200) =>
