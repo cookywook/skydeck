@@ -26,6 +26,12 @@ async function open(page: Page) {
   return page.locator('section.column').first()
 }
 
+/** Opens one part of the Settings dialog, such as Languages. */
+async function openSetting(page: Page, section: 'Languages' | 'Spoilers') {
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('dialog', { name: 'Settings' }).getByRole('region', { name: section }).getByRole('button').click()
+}
+
 const refresh = (page: Page) => page.getByTitle('Refresh now').click()
 const signInPrompt = (page: Page) => page.getByRole('dialog', { name: 'Sign in again' })
 
@@ -214,6 +220,58 @@ test.describe('moderation', () => {
   })
 })
 
+test.describe('settings', () => {
+  test('gathers the options in one place, each saying what is set', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'Settings' }).click()
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    await expect(settings.getByRole('region', { name: 'Languages' })).toContainText('every language')
+    await expect(settings.getByRole('region', { name: 'Spoilers' })).toContainText('No spoilers hidden')
+    await expect(settings.getByRole('region', { name: 'Account' })).toContainText(`@${ME.handle}`)
+
+    // A dialog opened from Settings goes back to Settings when it closes.
+    await settings.getByRole('region', { name: 'Languages' }).getByRole('button', { name: 'Choose…' }).click()
+    const languages = page.getByRole('dialog', { name: 'Languages' })
+    await languages.getByLabel('English').check()
+    await languages.getByRole('button', { name: 'Save' }).click()
+    await expect(languages).toHaveCount(0)
+    await expect(settings.getByRole('region', { name: 'Languages' })).toContainText('show English')
+
+    await page.keyboard.press('Escape')
+    await expect(settings).toHaveCount(0)
+  })
+
+  test('a file that is not a settings file is refused in Settings', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'Settings' }).click()
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    await settings.getByLabel('Settings file').evaluate((input: HTMLInputElement) => {
+      const files = new DataTransfer()
+      files.items.add(new File(['{"nope":1}'], 'other.json', { type: 'application/json' }))
+      input.files = files.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await expect(settings.getByRole('alert')).toHaveText('No columns found in that file.')
+  })
+
+  test('signs out from Settings', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Sign out' }).click()
+    await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveCount(0)
+    await expect(page.getByLabel('Handle')).toBeVisible()
+  })
+})
+
 test.describe('language filters', () => {
   test('feeds and searches show only the chosen languages, and Home shows everything', async ({ context, page }) => {
     const fake = new FakeBluesky()
@@ -229,7 +287,7 @@ test.describe('language filters', () => {
     const [home, results] = [page.locator('section.column').nth(0), page.locator('section.column').nth(1)]
     await expect(results.getByText('a post in Japanese')).toBeVisible()
 
-    await page.getByRole('button', { name: 'Languages' }).click()
+    await openSetting(page, 'Languages')
     const dialog = page.getByRole('dialog', { name: 'Languages' })
     await dialog.getByLabel('English').check()
     await dialog.getByRole('button', { name: 'Save' }).click()
@@ -246,7 +304,7 @@ test.describe('language filters', () => {
     await expect(results.getByText('a post in English')).toBeVisible()
     await expect(results.getByText('a post in Japanese')).toHaveCount(0)
 
-    await page.getByRole('button', { name: 'Languages' }).click()
+    await openSetting(page, 'Languages')
     await dialog.getByRole('button', { name: 'Show all' }).click()
     await dialog.getByRole('button', { name: 'Save' }).click()
     await expect(results.getByText('a post in Japanese')).toBeVisible()
@@ -273,7 +331,7 @@ test.describe('spoilers', () => {
     const column = await open(page)
     await expect(column.getByText('Doctor Doom was behind it all along')).toBeVisible()
 
-    await page.getByRole('button', { name: 'Spoilers' }).click()
+    await openSetting(page, 'Spoilers')
     const dialog = page.getByRole('dialog', { name: 'Spoilers' })
     await dialog.getByLabel('Topic').fill('Avengers: Doomsday')
     await dialog.getByLabel('Other words that give it away').fill('Doctor Doom, Doomsday')
@@ -423,7 +481,7 @@ test.describe('writing posts', () => {
     await start(context, fake)
     await open(page)
 
-    await page.getByTitle('New post').click()
+    await page.getByRole('button', { name: 'New post' }).click()
     const composer = page.getByRole('dialog', { name: 'New post' })
     await composer.getByPlaceholder("What's up?").fill('hello from the deck')
     await composer.getByRole('button', { name: 'Post', exact: true }).click()
@@ -463,7 +521,7 @@ test.describe('writing posts', () => {
     await start(context, fake)
     await open(page)
 
-    await page.getByTitle('New post').click()
+    await page.getByRole('button', { name: 'New post' }).click()
     const composer = page.getByRole('dialog', { name: 'New post' })
     await composer.getByPlaceholder("What's up?").fill('a picture')
     // Choose the file as the picker would, without needing a file on disk.

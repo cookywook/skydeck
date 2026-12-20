@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { AppBskyFeedDefs } from '@atproto/api'
 import { Column } from './components/Column'
 import { AddColumn, Composer, Languages, Login, Spoilers } from './components/Dialogs'
+import { Settings } from './components/Settings'
 import { Lightbox, type MediaView } from './components/Lightbox'
 import { Ctx, useSessionStatus, type Session } from './hooks'
 import type { ColumnConfig } from './lib/columns'
-import { alertsEnabled, alertsSupported, setAlertSpoilers, setAlertsEnabled } from './lib/alerts'
+import { alertsEnabled, setAlertSpoilers, setAlertsEnabled } from './lib/alerts'
 import { isMuted, setMuted } from './lib/chime'
 import { defaultModerationOpts, loadModerationOpts, type AccountOverrides } from './lib/moderation'
 import { exportedLanguages, loadLanguages, saveLanguages } from './lib/languages'
@@ -26,13 +27,12 @@ export function App({ session }: { session: Session }) {
   const [languages, setLanguages] = useState<string[]>(() => loadLanguages(localStorage))
   const [choosingSpoilers, setChoosingSpoilers] = useState(false)
   const [shields, setShields] = useState<SpoilerShield[]>(() => loadShields(localStorage))
-  const [notice, setNotice] = useState('')
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [muted, setMutedState] = useState(isMuted)
   const [alerts, setAlertsState] = useState(alertsEnabled)
   const [media, setMedia] = useState<MediaView | null>(null)
   const [moderation, setModeration] = useState(() => defaultModerationOpts(session.did))
   const [accounts, setAccounts] = useState<AccountOverrides>(() => new Map())
-  const fileInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => saveColumns(localStorage, columns), [columns])
   useEffect(() => saveLanguages(localStorage, languages), [languages])
@@ -110,6 +110,7 @@ export function App({ session }: { session: Session }) {
   // Signing out also forgets the Anthropic key, so it is not left behind on a shared computer.
   const signOut = () => {
     saveApiKey(localStorage, '')
+    setSettingsOpen(false)
     void session.logout()
   }
 
@@ -122,8 +123,7 @@ export function App({ session }: { session: Session }) {
     URL.revokeObjectURL(url)
   }
 
-  const importFile = async (file: File | undefined) => {
-    if (!file) return
+  const importFile = async (file: File): Promise<string> => {
     try {
       const text = await file.text()
       setColumns(parseColumns(text))
@@ -132,98 +132,40 @@ export function App({ session }: { session: Session }) {
       if (langs) setLanguages(langs)
       const spoilers = exportedShields(text)
       if (spoilers) setShields(spoilers)
-      setNotice('')
+      return ''
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : 'Could not read that file.')
+      return e instanceof Error ? e.message : 'Could not read that file.'
     }
+  }
+
+  const toggleAlerts = async (want: boolean): Promise<string> => {
+    const on = await setAlertsEnabled(want)
+    setAlertsState(on)
+    return want && !on ? 'Your browser is blocking notifications for this site. Allow them in its site settings, then try again.' : ''
   }
 
   return (
     <Ctx.Provider value={ctx}>
       <div className="app">
         <nav className="sidebar">
-          <button type="button" className="primary" title="New post" onClick={() => setDraft({})}>
-            ✎
+          <button type="button" className="primary" aria-label="New post" onClick={() => setDraft({})}>
+            <span aria-hidden="true">✎</span>
+            <small aria-hidden="true">Post</small>
           </button>
-          <button type="button" title="Add column" onClick={() => setAdding(true)}>
-            ＋
+          <button type="button" aria-label="Add column" onClick={() => setAdding(true)}>
+            <span aria-hidden="true">＋</span>
+            <small aria-hidden="true">Column</small>
           </button>
-          <button
-            type="button"
-            title={muted ? 'Notification sound is off' : 'Notification sound is on'}
-            aria-pressed={!muted}
-            className={muted ? 'dim' : ''}
-            onClick={() => {
-              setMuted(!muted)
-              setMutedState(!muted)
-            }}
-          >
-            {muted ? '🔕' : '🔔'}
-          </button>
-          <button
-            type="button"
-            title={languages.length ? `Feeds and searches show: ${languages.join(', ')}` : 'Feeds and searches show every language'}
-            aria-label="Languages"
-            className={languages.length ? '' : 'dim'}
-            onClick={() => setChoosingLanguages(true)}
-          >
-            🌐
-          </button>
-          <button
-            type="button"
-            title={
-              shields.length
-                ? `Hiding spoilers for: ${shields.map((s) => s.topic).join(', ')}`
-                : 'Hide spoilers for a topic'
-            }
-            aria-label="Spoilers"
-            className={shields.length ? '' : 'dim'}
-            onClick={() => setChoosingSpoilers(true)}
-          >
-            🛡
-          </button>
-          {alertsSupported() && (
-            <button
-              type="button"
-              title={alerts ? 'Desktop alerts are on' : 'Desktop alerts are off'}
-              aria-pressed={alerts}
-              className={alerts ? '' : 'dim'}
-              onClick={async () => {
-                const on = await setAlertsEnabled(!alerts)
-                setAlertsState(on)
-                if (!alerts && !on)
-                  setNotice('Your browser is blocking notifications for this site. Allow them in its site settings, then try again.')
-                else setNotice('')
-              }}
-            >
-              💬
-            </button>
-          )}
           <span className="spacer" />
-          <button type="button" title="Export columns to a file" onClick={download}>
-            ⤓
+          <button type="button" aria-label="Settings" onClick={() => setSettingsOpen(true)}>
+            <span aria-hidden="true">⚙</span>
+            <small aria-hidden="true">Settings</small>
           </button>
-          <button type="button" title="Import columns from a file" onClick={() => fileInput.current?.click()}>
-            ⤒
-          </button>
-          <button type="button" title={`Sign out @${session.handle}`} onClick={signOut}>
-            ⏻
-          </button>
-          <input
-            ref={fileInput}
-            type="file"
-            accept="application/json,.json"
-            hidden
-            onChange={(e) => {
-              void importFile(e.target.files?.[0])
-              e.target.value = ''
-            }}
-          />
         </nav>
         <main>
-          {(status === 'offline' || notice) && (
+          {status === 'offline' && (
             <div className="banner" role="alert">
-              {notice || statusMessage(status)}
+              {statusMessage(status)}
             </div>
           )}
           <div className="columns">
@@ -241,6 +183,26 @@ export function App({ session }: { session: Session }) {
         {media && <Lightbox media={media} onClose={() => setMedia(null)} />}
         {draft && <Composer replyTo={draft.replyTo} quote={draft.quote} onClose={() => setDraft(null)} />}
         {adding && <AddColumn onAdd={(c) => setColumns((cols) => [...cols, c])} onClose={() => setAdding(false)} />}
+        {settingsOpen && (
+          <Settings
+            handle={session.handle}
+            sound={!muted}
+            onSound={(on) => {
+              setMuted(!on)
+              setMutedState(!on)
+            }}
+            alerts={alerts}
+            onAlerts={toggleAlerts}
+            languages={languages}
+            onLanguages={() => setChoosingLanguages(true)}
+            shields={shields}
+            onSpoilers={() => setChoosingSpoilers(true)}
+            onExport={download}
+            onImport={importFile}
+            onSignOut={signOut}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
         {choosingLanguages && (
           <Languages chosen={languages} onSave={setLanguages} onClose={() => setChoosingLanguages(false)} />
         )}
