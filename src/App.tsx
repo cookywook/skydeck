@@ -148,18 +148,15 @@ export function App({ session }: { session: Session }) {
     <Ctx.Provider value={ctx}>
       <div className="app">
         <nav className="sidebar">
-          <button type="button" className="primary" aria-label="New post" onClick={() => setDraft({})}>
-            <span aria-hidden="true">✎</span>
-            <small aria-hidden="true">Post</small>
+          <button type="button" className="primary" title="New post" aria-label="New post" onClick={() => setDraft({})}>
+            ✎
           </button>
-          <button type="button" aria-label="Add column" onClick={() => setAdding(true)}>
-            <span aria-hidden="true">＋</span>
-            <small aria-hidden="true">Column</small>
+          <button type="button" title="Add column" aria-label="Add column" onClick={() => setAdding(true)}>
+            ＋
           </button>
           <span className="spacer" />
-          <button type="button" aria-label="Settings" onClick={() => setSettingsOpen(true)}>
-            <span aria-hidden="true">⚙</span>
-            <small aria-hidden="true">Settings</small>
+          <button type="button" title="Settings" aria-label="Settings" onClick={() => setSettingsOpen(true)}>
+            ⚙
           </button>
         </nav>
         <main>
