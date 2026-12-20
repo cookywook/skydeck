@@ -14,9 +14,9 @@ as app* to give it its own window.
 
 Sign in separately on each device. Each one then holds its own login, so they cannot invalidate each other.
 
-- **✎ Post** writes a new post (⌘/Ctrl + Enter sends) and **＋ Column** adds a search or feed column
+- **✎** writes a new post (⌘/Ctrl + Enter sends) and **＋** adds a search or feed column
   (paste a `bsky.app/profile/…/feed/…` link).
-- **⚙ Settings** holds everything else in one place, each option saying what is set now: the notification
+- **⚙** opens Settings, which holds everything else in one place, each option saying what is set now: the notification
   sound and desktop alerts, languages, spoiler shields, your Anthropic key, copying your setup to another
   device, and signing out.
 - **Languages** chooses which languages feed and search columns show. A post that does not say its language
