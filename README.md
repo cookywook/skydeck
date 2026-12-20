@@ -14,16 +14,20 @@ as app* to give it its own window.
 
 Sign in separately on each device. Each one then holds its own login, so they cannot invalidate each other.
 
-- **＋** adds a search or feed column (paste a `bsky.app/profile/…/feed/…` link).
-- **🌐** chooses which languages feed and search columns show. A post that does not say its language
+- **✎ Post** writes a new post (⌘/Ctrl + Enter sends) and **＋ Column** adds a search or feed column
+  (paste a `bsky.app/profile/…/feed/…` link).
+- **⚙ Settings** holds everything else in one place, each option saying what is set now: the notification
+  sound and desktop alerts, languages, spoiler shields, your Anthropic key, copying your setup to another
+  device, and signing out.
+- **Languages** chooses which languages feed and search columns show. A post that does not say its language
   is judged by its text, in the browser, and kept when that is too short to tell. Home and Notifications
   always show everything.
-- **🛡** hides spoilers for a topic, such as a film that has just come out, for a few days up to three months.
+- **Spoilers** hides spoilers for a topic, such as a film that has just come out, for a few days up to three months.
   Give the topic and any other words that give it away. Posts that mention them, in their text, image
   descriptions, link previews or a quoted post, are folded with the topic named, in every column and thread,
   and desktop alerts leave their text out. **Show** opens one on purpose. The shield ends by itself.
-- **⤓ / ⤒** export and import your columns, languages and spoiler shields as a JSON file, to copy them to another device.
-- Like, repost and reply from any post; **✎** writes a new post (⌘/Ctrl + Enter sends).
+- **Copy to another device** exports and imports your columns, languages and spoiler shields as a JSON file.
+- Like, repost and reply from any post.
 - Click a post to read the whole conversation. Long branches fold, and **Show more** opens them.
 - **⋯** on a post mutes or blocks its author, or reports the post to Bluesky's moderators.
 - Mute or block from someone's profile. Your moderation settings from Bluesky (content labels,
