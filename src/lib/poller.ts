@@ -38,7 +38,9 @@ export class Poller {
     private fn: () => Promise<void>,
     private intervalMs: number,
     private clock: Clock = realClock,
-    private timeoutMs = 30_000,
+    // Each request has its own, shorter limit (see fetchTimeout.ts); this one
+    // catches a poll that hangs some other way, such as across a sleep.
+    private timeoutMs = 90_000,
   ) {}
 
   start() {

@@ -27,14 +27,14 @@ export const person = (name: string, extra: Partial<Author> = {}): Author => ({
   ...extra,
 })
 
-export function makePost(author: Author, text: string, opts: { labels?: string[]; replyCount?: number; minutesAgo?: number } = {}) {
+export function makePost(author: Author, text: string, opts: { labels?: string[]; replyCount?: number; minutesAgo?: number; langs?: string[] } = {}) {
   const id = `p${++serial}`
   const uri = `at://${author.did}/app.bsky.feed.post/${id}`
   return {
     uri,
     cid: CID,
     author,
-    record: { $type: 'app.bsky.feed.post', text, createdAt: at(opts.minutesAgo ?? 1) },
+    record: { $type: 'app.bsky.feed.post', text, createdAt: at(opts.minutesAgo ?? 1), ...(opts.langs && { langs: opts.langs }) },
     indexedAt: at(opts.minutesAgo ?? 1),
     replyCount: opts.replyCount ?? 0,
     repostCount: 0,
@@ -68,10 +68,22 @@ export class FakeBluesky {
   threads = new Map<string, { node: ThreadNode; parents: Post[] }>()
   profiles = new Map<string, Author & { followersCount?: number }>()
   authorFeeds = new Map<string, Post[]>()
+  /** Custom feeds by at:// URI. */
+  feeds = new Map<string, Post[]>()
+  /** What every search finds. */
+  searchResults: Post[] = []
   /** When set, every request fails as if the network were down. */
   offline = false
+  /** Methods that get no answer at all, as on a connection that died during sleep. */
+  stalled = new Set<string>()
+  /** How many requests have been left unanswered. */
+  stalledCalls = 0
   /** Every XRPC method called, in order. */
   calls: string[] = []
+  /** The records the page created, as it sent them. */
+  records: { collection: string; record: Record<string, any> }[] = []
+  /** The reports the page sent, with the service each was addressed to. */
+  reports: { body: Record<string, any>; proxy?: string }[] = []
 
   /** Issues a login and returns the session as skydeck stores it. */
   issueSession() {
@@ -107,6 +119,8 @@ export class FakeBluesky {
       'access-control-allow-headers': 'authorization, content-type, atproto-accept-labelers, atproto-proxy',
     }
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
+    // Left unanswered: the page has to give up on the request itself.
+    if (this.stalled.has(method)) return void this.stalledCalls++
     this.calls.push(method)
     const auth = route.request().headers()['authorization']?.replace('Bearer ', '') ?? ''
     const json = (body: unknown, status = 200) =>
@@ -135,6 +149,10 @@ export class FakeBluesky {
     switch (method) {
       case 'app.bsky.feed.getTimeline':
         return json({ feed: this.timeline.map((post) => ({ post })) })
+      case 'app.bsky.feed.getFeed':
+        return json({ feed: (this.feeds.get(q.get('feed')!) ?? []).map((post) => ({ post })) })
+      case 'app.bsky.feed.searchPosts':
+        return json({ posts: this.searchResults })
       case 'app.bsky.notification.listNotifications':
         return json({ notifications: [] })
       case 'app.bsky.feed.getPosts':
@@ -167,11 +185,22 @@ export class FakeBluesky {
       case 'app.bsky.feed.getAuthorFeed':
         return json({ feed: (this.authorFeeds.get(q.get('actor')!) ?? []).map((post) => ({ post })) })
       case 'com.atproto.repo.createRecord': {
-        const { collection } = route.request().postDataJSON() as { collection: string }
+        const { collection, record } = route.request().postDataJSON() as { collection: string; record: Record<string, any> }
+        this.records.push({ collection, record })
         return json({ uri: `at://${ME.did}/${collection}/3rec${this.calls.length}`, cid: CID })
+      }
+      case 'com.atproto.repo.uploadBlob': {
+        const body = route.request().postDataBuffer()
+        const mimeType = route.request().headers()['content-type']
+        return json({ blob: { $type: 'blob', ref: { $link: CID }, mimeType, size: body?.length ?? 0 } })
       }
       case 'com.atproto.repo.deleteRecord':
         return json({})
+      case 'com.atproto.moderation.createReport': {
+        const body = route.request().postDataJSON() as Record<string, any>
+        this.reports.push({ body, proxy: route.request().headers()['atproto-proxy'] })
+        return json({ id: this.reports.length, ...body, reportedBy: ME.did, createdAt: at(0) })
+      }
       case 'app.bsky.graph.muteActor':
       case 'app.bsky.graph.unmuteActor':
         return route.fulfill({ status: 200, headers: cors })

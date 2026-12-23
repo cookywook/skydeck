@@ -1,11 +1,13 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
-import { FakeBluesky, makePost, person, type Post } from './fake-bluesky'
+import { FakeBluesky, ME, makePost, person, type Post } from './fake-bluesky'
 
 const alice = person('alice')
 const bob = person('bob')
 
-/** Starts the deck signed in, with only a Home column. */
-async function start(context: BrowserContext, fake: FakeBluesky, session = fake.issueSession()) {
+const HOME = { id: 'home', kind: 'home', title: 'Home' }
+
+/** Starts the deck signed in, with only a Home column unless others are given. */
+async function start(context: BrowserContext, fake: FakeBluesky, session = fake.issueSession(), columns: object[] = [HOME]) {
   await fake.install(context)
   await context.addInitScript(
     ({ session, columns }) => {
@@ -15,13 +17,19 @@ async function start(context: BrowserContext, fake: FakeBluesky, session = fake.
       localStorage.setItem('skydeck.session', JSON.stringify(session))
       localStorage.setItem('skydeck.columns', JSON.stringify(columns))
     },
-    { session, columns: [{ id: 'home', kind: 'home', title: 'Home' }] },
+    { session, columns },
   )
 }
 
 async function open(page: Page) {
   await page.goto('./')
   return page.locator('section.column').first()
+}
+
+/** Opens one part of the Settings dialog, such as Languages. */
+async function openSetting(page: Page, section: 'Languages' | 'Spoilers') {
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('dialog', { name: 'Settings' }).getByRole('region', { name: section }).getByRole('button').click()
 }
 
 const refresh = (page: Page) => page.getByTitle('Refresh now').click()
@@ -110,6 +118,31 @@ test.describe('a column never goes quietly stale', () => {
     await expect(column.getByText('back again')).toBeVisible()
     await expect(column.locator('.health.error')).toHaveCount(0)
   })
+
+  test('a stuck login renewal does not stop the columns for good', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(alice, 'before the stall')]
+    await start(context, fake)
+    await page.clock.install()
+    const column = await open(page)
+    await expect(column.getByText('before the stall')).toBeVisible()
+
+    // The access token lapses and the renewal gets no answer, as after a sleep on a dead connection.
+    // Every request waits for that renewal, so until the page gives up on it nothing can update.
+    fake.expireAccess()
+    fake.stalled.add('com.atproto.server.refreshSession')
+    await refresh(page)
+    // The page's clock only moves when told to, so wait for the renewal to be under way first.
+    await expect.poll(() => fake.stalledCalls).toBeGreaterThan(0)
+    await page.clock.runFor(25_000)
+    await expect(column.locator('.health.error')).toContainText('Cannot reach Bluesky')
+
+    fake.stalled.clear()
+    fake.timeline = [makePost(bob, 'after the stall'), ...fake.timeline]
+    await refresh(page)
+    await expect(column.getByText('after the stall')).toBeVisible()
+    await expect(column.locator('.health.error')).toHaveCount(0)
+  })
 })
 
 test.describe('threads', () => {
@@ -187,6 +220,154 @@ test.describe('moderation', () => {
   })
 })
 
+test.describe('settings', () => {
+  test('gathers the options in one place, each saying what is set', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'Settings' }).click()
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    await expect(settings.getByRole('region', { name: 'Languages' })).toContainText('every language')
+    await expect(settings.getByRole('region', { name: 'Spoilers' })).toContainText('No spoilers hidden')
+    await expect(settings.getByRole('region', { name: 'Account' })).toContainText(`@${ME.handle}`)
+
+    // A dialog opened from Settings goes back to Settings when it closes.
+    await settings.getByRole('region', { name: 'Languages' }).getByRole('button', { name: 'Choose…' }).click()
+    const languages = page.getByRole('dialog', { name: 'Languages' })
+    await languages.getByLabel('English').check()
+    await languages.getByRole('button', { name: 'Save' }).click()
+    await expect(languages).toHaveCount(0)
+    await expect(settings.getByRole('region', { name: 'Languages' })).toContainText('show English')
+
+    await page.keyboard.press('Escape')
+    await expect(settings).toHaveCount(0)
+  })
+
+  test('a file that is not a settings file is refused in Settings', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'Settings' }).click()
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    await settings.getByLabel('Settings file').evaluate((input: HTMLInputElement) => {
+      const files = new DataTransfer()
+      files.items.add(new File(['{"nope":1}'], 'other.json', { type: 'application/json' }))
+      input.files = files.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await expect(settings.getByRole('alert')).toHaveText('No columns found in that file.')
+  })
+
+  test('signs out from Settings', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Sign out' }).click()
+    await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveCount(0)
+    await expect(page.getByLabel('Handle')).toBeVisible()
+  })
+})
+
+test.describe('language filters', () => {
+  test('feeds and searches show only the chosen languages, and Home shows everything', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const english = makePost(alice, 'a post in English', { langs: ['en-GB'] })
+    const japanese = makePost(bob, 'a post in Japanese', { langs: ['ja'] })
+    const unsaid = makePost(bob, 'a post that does not say')
+    const turkish = makePost(bob, 'Monzo, 9,4 milyar dolar değerleme üzerinden 500 milyon dolar yatırım aldı')
+    fake.timeline = [english, japanese]
+    fake.searchResults = [english, japanese, unsaid, turkish]
+    const search = { id: 'search', kind: 'search', title: 'cats', query: 'cats' }
+    await start(context, fake, undefined, [HOME, search])
+    await page.goto('./')
+    const [home, results] = [page.locator('section.column').nth(0), page.locator('section.column').nth(1)]
+    await expect(results.getByText('a post in Japanese')).toBeVisible()
+
+    await openSetting(page, 'Languages')
+    const dialog = page.getByRole('dialog', { name: 'Languages' })
+    await dialog.getByLabel('English').check()
+    await dialog.getByRole('button', { name: 'Save' }).click()
+
+    await expect(results.getByText('a post in Japanese')).toHaveCount(0)
+    await expect(results.getByText('a post in English')).toBeVisible()
+    await expect(results.getByText('a post that does not say')).toBeVisible()
+    // Untagged, but plainly Turkish.
+    await expect(results.getByText(/milyar dolar/)).toHaveCount(0)
+    await expect(home.getByText('a post in Japanese')).toBeVisible()
+
+    // The choice is kept for next time.
+    await page.reload()
+    await expect(results.getByText('a post in English')).toBeVisible()
+    await expect(results.getByText('a post in Japanese')).toHaveCount(0)
+
+    await openSetting(page, 'Languages')
+    await dialog.getByRole('button', { name: 'Show all' }).click()
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect(results.getByText('a post in Japanese')).toBeVisible()
+  })
+
+  test('says so when every post in a column is in another language', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const feed = 'at://did:plc:someone/app.bsky.feed.generator/news'
+    fake.feeds.set(feed, [makePost(bob, 'nur auf Deutsch', { langs: ['de'] })])
+    await context.addInitScript(() => localStorage.setItem('skydeck.languages', '["en"]'))
+    await start(context, fake, undefined, [{ id: 'news', kind: 'feed', title: 'News', feed }])
+    const column = await open(page)
+
+    await expect(column.getByText('No posts here in your chosen languages yet.')).toBeVisible()
+    await expect(column.getByText('nur auf Deutsch')).toHaveCount(0)
+  })
+})
+
+test.describe('spoilers', () => {
+  test('folds posts on a topic until the shield ends, and Show opens one', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(alice, 'Doctor Doom was behind it all along'), makePost(bob, 'nothing to do with films')]
+    await start(context, fake)
+    const column = await open(page)
+    await expect(column.getByText('Doctor Doom was behind it all along')).toBeVisible()
+
+    await openSetting(page, 'Spoilers')
+    const dialog = page.getByRole('dialog', { name: 'Spoilers' })
+    await dialog.getByLabel('Topic').fill('Avengers: Doomsday')
+    await dialog.getByLabel('Other words that give it away').fill('Doctor Doom, Doomsday')
+    await dialog.getByLabel('For').selectOption({ label: '1 week' })
+    await dialog.getByRole('button', { name: 'Hide spoilers' }).click()
+    await expect(dialog.getByText(/^Until /)).toBeVisible()
+    await dialog.getByRole('button', { name: 'Done' }).click()
+
+    await expect(column.getByText('Doctor Doom was behind it all along')).toHaveCount(0)
+    await expect(column.getByText('nothing to do with films')).toBeVisible()
+    const fold = column.locator('.post.folded', { hasText: 'Possible spoiler: Avengers: Doomsday' })
+
+    // Still hidden after a reload, since the shield is kept until it ends.
+    await page.reload()
+    await expect(fold).toBeVisible()
+    await fold.getByRole('button', { name: 'Show' }).click()
+    await expect(column.getByText('Doctor Doom was behind it all along')).toBeVisible()
+  })
+
+  test('lets the posts back once the shield has ended', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(alice, 'Doomsday ending explained')]
+    await context.addInitScript(() =>
+      localStorage.setItem(
+        'skydeck.spoilers',
+        JSON.stringify([{ id: 'x', topic: 'Avengers: Doomsday', words: ['Doomsday'], until: Date.now() + 5000 }]),
+      ),
+    )
+    await start(context, fake)
+    const column = await open(page)
+
+    await expect(column.locator('.post.folded', { hasText: 'Possible spoiler' })).toBeVisible()
+    await expect(column.getByText('Doomsday ending explained')).toBeVisible({ timeout: 15_000 })
+  })
+})
+
 test.describe('post actions', () => {
   test('reposts from the repost button menu, and undoes it', async ({ context, page }) => {
     const fake = new FakeBluesky()
@@ -209,3 +390,160 @@ test.describe('post actions', () => {
     expect(fake.calls).toContain('com.atproto.repo.deleteRecord')
   })
 })
+
+test.describe('blocking and reporting from a post', () => {
+  test('blocks the author after asking, and their posts leave the column', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(bob, 'bob is rude'), makePost(alice, 'alice stays')]
+    await start(context, fake)
+    const column = await open(page)
+
+    const post = column.locator('.post', { hasText: 'bob is rude' })
+    await post.getByTitle('More options').click()
+    await post.getByRole('menuitem', { name: 'Block @bob.test' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Block @bob.test?' })
+    await dialog.getByRole('button', { name: 'Block' }).click()
+
+    await expect(dialog).toHaveCount(0)
+    await expect(column.getByText('bob is rude')).toHaveCount(0)
+    await expect(column.getByText('alice stays')).toBeVisible()
+    expect(fake.records).toContainEqual({
+      collection: 'app.bsky.graph.block',
+      record: expect.objectContaining({ subject: bob.did }),
+    })
+  })
+
+  test('cancelling the block leaves everything as it was', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(bob, 'bob again')]
+    await start(context, fake)
+    const column = await open(page)
+
+    const post = column.locator('.post', { hasText: 'bob again' })
+    await post.getByTitle('More options').click()
+    await post.getByRole('menuitem', { name: 'Block @bob.test' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(column.getByText('bob again')).toBeVisible()
+    // The click inside the dialog did not fall through to the post and open the thread.
+    await expect(column.locator('.panel')).toHaveCount(0)
+    expect(fake.records).toHaveLength(0)
+  })
+
+  test('reports a post to Bluesky’s moderators', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const spam = makePost(bob, 'buy my coins')
+    fake.timeline = [spam]
+    await start(context, fake)
+    const column = await open(page)
+
+    const post = column.locator('.post', { hasText: 'buy my coins' })
+    await post.getByTitle('More options').click()
+    await post.getByRole('menuitem', { name: 'Report post' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Report post' })
+    await expect(dialog.getByRole('button', { name: 'Send report' })).toBeDisabled()
+    await dialog.getByRole('radio', { name: /Spam/ }).check()
+    await dialog.getByLabel('Details (optional)').fill('crypto scam')
+    await dialog.getByRole('button', { name: 'Send report' }).click()
+
+    await expect(page.getByRole('dialog', { name: 'Report sent' })).toBeVisible()
+    expect(fake.reports).toEqual([
+      {
+        body: {
+          reasonType: 'com.atproto.moderation.defs#reasonSpam',
+          reason: 'crypto scam',
+          subject: { $type: 'com.atproto.repo.strongRef', uri: spam.uri, cid: spam.cid },
+        },
+        proxy: 'did:plc:ar7c4by46qjdydhdevvrndac#atproto_labeler',
+      },
+    ])
+    await page.getByRole('button', { name: 'Done' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  })
+
+  test('offers no block or report on your own posts', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost({ ...ME }, 'my own post')]
+    await start(context, fake)
+    const column = await open(page)
+
+    await expect(column.getByText('my own post')).toBeVisible()
+    await expect(column.locator('.post', { hasText: 'my own post' }).getByTitle('More options')).toHaveCount(0)
+  })
+})
+
+test.describe('writing posts', () => {
+  const posts = (fake: FakeBluesky) => fake.records.filter((r) => r.collection === 'app.bsky.feed.post').map((r) => r.record)
+
+  test('writes a new post', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'New post' }).click()
+    const composer = page.getByRole('dialog', { name: 'New post' })
+    await composer.getByPlaceholder("What's up?").fill('hello from the deck')
+    await composer.getByRole('button', { name: 'Post', exact: true }).click()
+
+    await expect(composer).toHaveCount(0)
+    expect(posts(fake)).toHaveLength(1)
+    expect(posts(fake)[0]).toMatchObject({ text: 'hello from the deck' })
+    expect(posts(fake)[0].reply).toBeUndefined()
+  })
+
+  test('replies to a post, keeping the thread root', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const root = makePost(bob, 'the start')
+    const parent = makePost(alice, 'a reply')
+    ;(parent.record as Record<string, unknown>).reply = {
+      root: { uri: root.uri, cid: root.cid },
+      parent: { uri: root.uri, cid: root.cid },
+    }
+    fake.timeline = [parent]
+    await start(context, fake)
+    const column = await open(page)
+
+    await column.locator('.post', { hasText: 'a reply' }).getByTitle('Reply').click()
+    const composer = page.getByRole('dialog', { name: 'Reply' })
+    await composer.getByPlaceholder('Write your reply').fill('agreed')
+    await composer.getByRole('button', { name: 'Reply', exact: true }).click()
+
+    await expect(composer).toHaveCount(0)
+    expect(posts(fake)[0]).toMatchObject({
+      text: 'agreed',
+      reply: { root: { uri: root.uri }, parent: { uri: parent.uri } },
+    })
+  })
+
+  test('attaches an image with its alt text', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'New post' }).click()
+    const composer = page.getByRole('dialog', { name: 'New post' })
+    await composer.getByPlaceholder("What's up?").fill('a picture')
+    // Choose the file as the picker would, without needing a file on disk.
+    await composer.locator('input[type=file]').evaluate((input: HTMLInputElement, png) => {
+      const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0))
+      const files = new DataTransfer()
+      files.items.add(new File([bytes], 'dot.png', { type: 'image/png' }))
+      input.files = files.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }, PNG)
+    await composer.getByLabel('Alt text').fill('A single red dot')
+    await composer.getByRole('button', { name: 'Post', exact: true }).click()
+
+    await expect(composer).toHaveCount(0)
+    expect(fake.calls).toContain('com.atproto.repo.uploadBlob')
+    const embed = posts(fake)[0].embed
+    expect(embed.$type).toBe('app.bsky.embed.images')
+    expect(embed.images).toHaveLength(1)
+    expect(embed.images[0]).toMatchObject({ alt: 'A single red dot', image: { $type: 'blob' } })
+  })
+})
+
+/** A 4×4 red PNG, base64-encoded. */
+const PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGP4z8AARwzEcQCukw/x0F8jngAAAABJRU5ErkJggg=='

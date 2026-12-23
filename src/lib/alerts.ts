@@ -1,4 +1,6 @@
+import type { AppBskyFeedDefs } from '@atproto/api'
 import { NOTIF_TEXT, type Author, type Item } from './columns'
+import { spoilerTopic, type SpoilerShield } from './spoilers'
 
 const KEY = 'skydeck.alerts'
 const MAX_BODY = 140
@@ -48,25 +50,29 @@ function clip(text: string): string {
   return flat.length > MAX_BODY ? `${flat.slice(0, MAX_BODY - 1)}…` : flat
 }
 
-function postText(record: unknown): string {
-  const text = (record as { text?: unknown } | undefined)?.text
+/** A desktop alert would show a spoiler before the app could fold it, so the text is held back. */
+function postText(post: AppBskyFeedDefs.PostView | undefined, spoilers: readonly SpoilerShield[]): string {
+  if (!post) return ''
+  const topic = spoilerTopic(post, spoilers)
+  if (topic) return `Possible spoiler: ${topic}`
+  const text = (post.record as { text?: unknown } | undefined)?.text
   return typeof text === 'string' ? clip(text) : ''
 }
 
 /** One line saying what happened, and the post it is about. */
-export function describe(item: Item): { line: string; text: string } {
+export function describe(item: Item, spoilers: readonly SpoilerShield[] = []): { line: string; text: string } {
   if (item.kind === 'post') {
-    return { line: `${name(item.post.author)} ${item.label ?? 'posted'}`, text: postText(item.post.record) }
+    return { line: `${name(item.post.author)} ${item.label ?? 'posted'}`, text: postText(item.post, spoilers) }
   }
   const [first, ...rest] = item.authors
   const who = rest.length === 0 ? name(first) : `${name(first)} and ${rest.length} other${rest.length > 1 ? 's' : ''}`
-  return { line: `${who} ${NOTIF_TEXT[item.reason] ?? item.reason}`, text: postText(item.subject?.record) }
+  return { line: `${who} ${NOTIF_TEXT[item.reason] ?? item.reason}`, text: postText(item.subject, spoilers) }
 }
 
 /** The title and body of the alert for a batch of new notifications. */
-export function summarise(items: Item[]): { title: string; body: string } {
+export function summarise(items: Item[], spoilers: readonly SpoilerShield[] = []): { title: string; body: string } {
   if (items.length === 1) {
-    const { line, text } = describe(items[0])
+    const { line, text } = describe(items[0], spoilers)
     return { title: line, body: text }
   }
   const lines = items.slice(0, MAX_LINES).map((i) => describe(i).line)
@@ -74,11 +80,18 @@ export function summarise(items: Item[]): { title: string; body: string } {
   return { title: `${items.length} new notifications`, body: lines.join('\n') }
 }
 
+let alertSpoilers: readonly SpoilerShield[] = []
+
+/** The running spoiler shields, kept here because alerts are raised from inside each column's poller. */
+export function setAlertSpoilers(shields: readonly SpoilerShield[]) {
+  alertSpoilers = shields
+}
+
 /** Shows a desktop alert for new notifications, unless the person is already looking at the app. */
 export function showAlert(items: Item[]) {
   if (!items.length || !alertsEnabled()) return
   if (document.visibilityState === 'visible' && document.hasFocus()) return
-  const { title, body } = summarise(items)
+  const { title, body } = summarise(items, alertSpoilers)
   try {
     // One tag, so a newer alert replaces the last instead of piling up.
     const n = new Notification(title, { body, tag: 'skydeck', icon: `${import.meta.env.BASE_URL}icon-192.png` })

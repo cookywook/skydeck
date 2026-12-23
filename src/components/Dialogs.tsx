@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react'
-import { RichText, type AppBskyFeedDefs } from '@atproto/api'
+import { RichText, type AppBskyActorDefs, type AppBskyFeedDefs } from '@atproto/api'
 import { useApp, type Session } from '../hooks'
 import { parseFeedRef, type ColumnConfig } from '../lib/columns'
 import { MAX_IMAGES, postEmbed, prepareImage, type PreparedImage } from '../lib/images'
 import { BLUESKY_SERVICE, serviceHost } from '../lib/service'
 import { loadApiKey, newId, saveApiKey } from '../lib/settings'
+import { cleanLanguages, COMMON_LANGUAGES, languageName } from '../lib/languages'
+import { splitWords, type SpoilerShield } from '../lib/spoilers'
+import { blockAccount, REPORT_DETAILS_MAX, REPORT_REASONS, reportPost, type ReportReason } from '../lib/report'
 import { Avatar, displayName } from './PostCard'
 
 const MAX_GRAPHEMES = 300
@@ -43,7 +46,7 @@ interface ModalProps {
   children: ReactNode
 }
 
-function Modal({ title, onClose, onFiles, children }: ModalProps) {
+export function Modal({ title, onClose, onFiles, children }: ModalProps) {
   useEscape(onClose)
   const takesFiles = (e: DragEvent) => !!onFiles && e.dataTransfer.types.includes('Files')
   return (
@@ -532,6 +535,284 @@ export function AddColumn({ onAdd, onClose }: { onAdd(c: ColumnConfig): void; on
           </button>
           <button type="submit" className="primary" disabled={busy}>
             Add
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+/**
+ * Chooses which languages feed and search columns show. Bluesky keeps its own choice in its app
+ * rather than in your account, so it cannot be read from there and is chosen again here.
+ */
+export function Languages({ chosen, onSave, onClose }: { chosen: readonly string[]; onSave(l: string[]): void; onClose(): void }) {
+  const [picked, setPicked] = useState<string[]>([...chosen])
+  const [other, setOther] = useState('')
+  // Codes chosen earlier that are not in the usual list still get a box, so they can be unticked.
+  const offered = [...COMMON_LANGUAGES, ...picked.filter((l) => !COMMON_LANGUAGES.includes(l))]
+  const toggle = (code: string, on: boolean) =>
+    setPicked((p) => (on ? [...p.filter((l) => l !== code), code] : p.filter((l) => l !== code)))
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    onSave(cleanLanguages([...picked, ...other.split(/[\s,]+/)]))
+    onClose()
+  }
+
+  return (
+    <Modal title="Languages" onClose={onClose}>
+      <form onSubmit={submit}>
+        <p className="muted">
+          Feed and search columns show only posts in the languages ticked here. A post that does not say its
+          language is judged by its text, and kept when that is too short to tell. Home and Notifications show
+          everything. Tick none to see every language.
+        </p>
+        <div className="languages">
+          {offered.map((code) => (
+            <label key={code} className="check">
+              <input type="checkbox" checked={picked.includes(code)} onChange={(e) => toggle(code, e.target.checked)} />
+              {languageName(code)}
+            </label>
+          ))}
+        </div>
+        <label>
+          Other languages
+          <input value={other} onChange={(e) => setOther(e.target.value)} placeholder="codes such as gd, eu" />
+        </label>
+        <div className="buttons">
+          <button type="button" className="show-all" onClick={() => setPicked([])}>
+            Show all
+          </button>
+          <button type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="primary">
+            Save
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+const DAY = 24 * 60 * 60_000
+
+/** How long a new shield lasts. A month covers most of a film's first run in cinemas. */
+const SPOILER_SPANS = [
+  { label: '3 days', days: 3 },
+  { label: '1 week', days: 7 },
+  { label: '2 weeks', days: 14 },
+  { label: '1 month', days: 30 },
+  { label: '3 months', days: 91 },
+]
+
+function endDate(ms: number): string {
+  return new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
+/**
+ * Hides spoilers for a topic until a date. Bluesky's own muted words can expire too, but they hide
+ * posts without saying why; here a post is folded with the topic named, and can be opened on purpose.
+ */
+export function Spoilers({
+  shields,
+  onSave,
+  onClose,
+}: {
+  shields: readonly SpoilerShield[]
+  onSave(s: SpoilerShield[]): void
+  onClose(): void
+}) {
+  const [topic, setTopic] = useState('')
+  const [words, setWords] = useState('')
+  const [days, setDays] = useState(30)
+
+  const add = (e: FormEvent) => {
+    e.preventDefault()
+    if (!topic.trim()) return
+    onSave([...shields, { id: newId(), topic: topic.trim(), words: splitWords(words), until: Date.now() + days * DAY }])
+    setTopic('')
+    setWords('')
+  }
+
+  const extend = (id: string, by: number) =>
+    onSave(shields.map((s) => (s.id === id ? { ...s, until: Math.max(s.until, Date.now()) + by * DAY } : s)))
+
+  return (
+    <Modal title="Spoilers" onClose={onClose}>
+      <p className="muted">
+        Posts that mention a topic here, in their text, image descriptions, link previews or a quoted post, are folded
+        in every column and thread until the date shown. Each one says which topic it may spoil, and Show opens it.
+      </p>
+      {shields.length > 0 && (
+        <ul className="shields">
+          {shields.map((s) => (
+            <li key={s.id}>
+              <div>
+                <strong>{s.topic}</strong>
+                {s.words.length > 0 && <span className="muted"> · {s.words.join(', ')}</span>}
+                <div className="muted">Until {endDate(s.until)}</div>
+              </div>
+              <button type="button" title="Keep hiding for another week" onClick={() => extend(s.id, 7)}>
+                +1 week
+              </button>
+              <button type="button" onClick={() => onSave(shields.filter((x) => x.id !== s.id))}>
+                Stop
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={add}>
+        <label>
+          Topic
+          <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Avengers: Doomsday" required />
+        </label>
+        <label>
+          Other words that give it away
+          <input
+            value={words}
+            onChange={(e) => setWords(e.target.value)}
+            placeholder="Doomsday, Doctor Doom, #MCU"
+          />
+        </label>
+        <p className="muted small">
+          Separate them with commas. Whole words only, so “Doom” does not catch “doomscrolling”. A phrase also matches
+          as a hashtag, so “Avengers Doomsday” catches #AvengersDoomsday.
+        </p>
+        <label>
+          For
+          <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            {SPOILER_SPANS.map((o) => (
+              <option key={o.days} value={o.days}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="buttons">
+          <button type="button" onClick={onClose}>
+            Done
+          </button>
+          <button type="submit" className="primary" disabled={!topic.trim()}>
+            Hide spoilers
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+/**
+ * Asks before blocking, since a block also cuts the other person off from you. Their
+ * posts leave the columns as soon as it is confirmed, and come back if Bluesky refuses.
+ */
+export function BlockDialog({ author, onClose }: { author: AppBskyActorDefs.ProfileViewBasic; onClose(): void }) {
+  const { session, setAccount } = useApp()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const block = async () => {
+    if (!session.did) return
+    setBusy(true)
+    setError('')
+    setAccount(author.did, { blocking: 'pending' })
+    try {
+      setAccount(author.did, { blocking: await blockAccount(session.agent, session.did, author.did) })
+      onClose()
+    } catch (err) {
+      setAccount(author.did, { blocking: author.viewer?.blocking })
+      setError(errorText(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title={`Block @${author.handle}?`} onClose={onClose}>
+      <p>
+        Neither of you will see the other’s posts, and they cannot reply to you or follow you. You can unblock them
+        from their profile.
+      </p>
+      {error && <p className="error">{error}</p>}
+      <div className="buttons">
+        <button type="button" onClick={onClose}>
+          Cancel
+        </button>
+        <button type="button" className="danger" disabled={busy} onClick={block}>
+          Block
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
+/** Reports a post to Bluesky's moderation team. */
+export function ReportDialog({ post, onClose }: { post: AppBskyFeedDefs.PostView; onClose(): void }) {
+  const { session } = useApp()
+  const [reason, setReason] = useState<ReportReason>()
+  const [details, setDetails] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [sent, setSent] = useState(false)
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!reason) return
+    setBusy(true)
+    setError('')
+    try {
+      await reportPost(session.agent, post, reason, details)
+      setSent(true)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (sent) {
+    return (
+      <Modal title="Report sent" onClose={onClose}>
+        <p>Thank you. Bluesky’s moderators will look at the post.</p>
+        <div className="buttons">
+          <button type="button" className="primary" autoFocus onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </Modal>
+    )
+  }
+
+  return (
+    <Modal title="Report post" onClose={onClose}>
+      <form onSubmit={submit}>
+        <p className="muted small">
+          Post by @{post.author.handle}. The report goes to Bluesky’s moderators; @{post.author.handle} is not told who sent it.
+        </p>
+        <fieldset className="reasons">
+          <legend>Why are you reporting it?</legend>
+          {REPORT_REASONS.map((r) => (
+            <label key={r.type} className="reason">
+              <input type="radio" name="reason" value={r.type} checked={reason === r.type} onChange={() => setReason(r.type)} />
+              <span>
+                {r.label}
+                <span className="muted small">{r.hint}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        <label>
+          Details (optional)
+          <textarea rows={3} maxLength={REPORT_DETAILS_MAX} value={details} onChange={(e) => setDetails(e.target.value)} />
+        </label>
+        {error && <p className="error">{error}</p>}
+        <div className="buttons">
+          <button type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="primary" disabled={busy || !reason}>
+            Send report
           </button>
         </div>
       </form>

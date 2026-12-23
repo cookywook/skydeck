@@ -10,8 +10,10 @@ import {
   type AppBskyRichtextFacet,
 } from '@atproto/api'
 import { useApp, useNow } from '../hooks'
-import { useEscape } from './Dialogs'
+import { createPortal } from 'react-dom'
+import { BlockDialog, ReportDialog, useEscape } from './Dialogs'
 import { judgePost } from '../lib/moderation'
+import { spoilerTopic } from '../lib/spoilers'
 import { misleadingHost, NOTIF_TEXT, postTime, postUrl, relativeTime, type Author, type Item } from '../lib/columns'
 
 type PostView = AppBskyFeedDefs.PostView
@@ -285,14 +287,13 @@ function useToggle(
 }
 
 /**
- * The repost button's choices. Closes on Escape or a click anywhere else; a
- * click on the button itself is left to the button, which toggles the menu.
+ * A post's pop-up menu. Closes on Escape or a click anywhere else; a click on
+ * the button that opened it is left to that button, which toggles the menu.
  */
-function RepostMenu({ trigger, reposted, onRepost, onQuote, onClose }: {
+function Menu({ trigger, items, className, onClose }: {
   trigger: RefObject<HTMLButtonElement | null>
-  reposted: boolean
-  onRepost(): void
-  onQuote(): void
+  items: { label: string; danger?: boolean; onPick(): void }[]
+  className?: string
   onClose(): void
 }) {
   useEscape(onClose)
@@ -307,27 +308,63 @@ function RepostMenu({ trigger, reposted, onRepost, onQuote, onClose }: {
     document.addEventListener('pointerdown', away)
     return () => document.removeEventListener('pointerdown', away)
   }, [trigger])
-  const pick = (fn: () => void) => () => {
-    onClose()
-    fn()
-  }
   return (
-    <div className="menu" role="menu" ref={ref}>
-      <button type="button" role="menuitem" onClick={pick(onRepost)}>
-        {reposted ? 'Undo repost' : 'Repost'}
-      </button>
-      <button type="button" role="menuitem" onClick={pick(onQuote)}>
-        Quote post
-      </button>
+    <div className={className ? `menu ${className}` : 'menu'} role="menu" ref={ref}>
+      {items.map((item) => (
+        <button
+          key={item.label}
+          type="button"
+          role="menuitem"
+          className={item.danger ? 'danger-text' : undefined}
+          onClick={() => {
+            onClose()
+            item.onPick()
+          }}
+        >
+          {item.label}
+        </button>
+      ))}
     </div>
   )
 }
 
+/**
+ * A dialog opened from a post. It is drawn outside the card, which would otherwise
+ * clip it, and clicks inside it are kept from reaching the card and opening the thread.
+ */
+function PostDialog({ children }: { children: ReactNode }) {
+  return createPortal(<div onClick={(e) => e.stopPropagation()}>{children}</div>, document.body)
+}
+
+/** Mutes or unmutes the author, hiding or restoring their posts at once and undoing that if Bluesky refuses. */
+function useMuteAuthor(author: PostView['author']) {
+  const { session, accounts, setAccount } = useApp()
+  const [failed, setFailed] = useState(false)
+  const override = accounts.get(author.did)
+  const muted = override && 'muted' in override ? !!override.muted : !!author.viewer?.muted
+  const toggle = async () => {
+    setFailed(false)
+    setAccount(author.did, { muted: !muted })
+    try {
+      if (muted) await session.agent.unmute(author.did)
+      else await session.agent.mute(author.did)
+    } catch {
+      setAccount(author.did, { muted })
+      setFailed(true)
+    }
+  }
+  return { muted, toggle, failed }
+}
+
 function Actions({ post }: { post: PostView }) {
   const { session, compose, quote } = useApp()
-  const [menu, setMenu] = useState(false)
+  const [menu, setMenu] = useState<'repost' | 'more'>()
+  const [dialog, setDialog] = useState<'block' | 'report'>()
   const repostButton = useRef<HTMLButtonElement>(null)
+  const moreButton = useRef<HTMLButtonElement>(null)
   const agent = session.agent
+  const mine = post.author.did === session.did
+  const mute = useMuteAuthor(post.author)
   const like = useToggle(
     post.viewer?.like,
     post.likeCount ?? 0,
@@ -340,6 +377,7 @@ function Actions({ post }: { post: PostView }) {
     () => agent.repost(post.uri, post.cid),
     (uri) => agent.deleteRepost(uri),
   )
+  const toggleMenu = (which: 'repost' | 'more') => setMenu((m) => (m === which ? undefined : which))
   return (
     <div className="actions">
       <button type="button" title="Reply" onClick={() => compose(post)}>
@@ -353,9 +391,9 @@ function Actions({ post }: { post: PostView }) {
         type="button"
         title="Repost or quote"
         aria-haspopup="menu"
-        aria-expanded={menu}
+        aria-expanded={menu === 'repost'}
         className={repost.active ? 'on repost' : ''}
-        onClick={() => setMenu((m) => !m)}
+        onClick={() => toggleMenu('repost')}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3" />
@@ -368,16 +406,54 @@ function Actions({ post }: { post: PostView }) {
         </svg>
         {like.count || ''}
       </button>
-      {menu && (
-        <RepostMenu
+      {!mine && (
+        <button
+          ref={moreButton}
+          type="button"
+          title="More options"
+          aria-haspopup="menu"
+          aria-expanded={menu === 'more'}
+          className="more"
+          onClick={() => toggleMenu('more')}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 12h.01M12 12h.01M19 12h.01" />
+          </svg>
+        </button>
+      )}
+      {menu === 'repost' && (
+        <Menu
           trigger={repostButton}
-          reposted={repost.active}
-          onRepost={repost.toggle}
-          onQuote={() => quote(post)}
-          onClose={() => setMenu(false)}
+          items={[
+            { label: repost.active ? 'Undo repost' : 'Repost', onPick: repost.toggle },
+            { label: 'Quote post', onPick: () => quote(post) },
+          ]}
+          onClose={() => setMenu(undefined)}
         />
       )}
-      {(like.failed || repost.failed) && <span className="error">Failed, try again</span>}
+      {menu === 'more' && (
+        <Menu
+          trigger={moreButton}
+          className="end"
+          items={[
+            { label: `${mute.muted ? 'Unmute' : 'Mute'} @${post.author.handle}`, onPick: mute.toggle },
+            { label: `Block @${post.author.handle}`, danger: true, onPick: () => setDialog('block') },
+            { label: 'Report post', danger: true, onPick: () => setDialog('report') },
+          ]}
+          onClose={() => setMenu(undefined)}
+        />
+      )}
+      {dialog === 'block' && (
+        <PostDialog>
+          <BlockDialog author={post.author} onClose={() => setDialog(undefined)} />
+        </PostDialog>
+      )}
+      {dialog === 'report' && (
+        <PostDialog>
+          <ReportDialog post={post} onClose={() => setDialog(undefined)} />
+        </PostDialog>
+      )}
+      {(like.failed || repost.failed || mute.failed) && <span className="error">Failed, try again</span>}
     </div>
   )
 }
@@ -419,12 +495,15 @@ function Cover({ reason, locked, onShow, className }: { reason: string; locked: 
 /** Memoised: a column re-renders on every poll and clock tick, and most of its posts have not changed. */
 export const PostCard = memo(function PostCard({ item, current, fresh, opened }: PostCardProps) {
   const { post } = item
-  const { moderation, accounts } = useApp()
+  const { moderation, accounts, spoilers } = useApp()
   const verdict = useMemo(
     () => judgePost(post, moderation, opened || current ? 'thread' : 'list', accounts),
     [post, moderation, accounts, opened, current],
   )
+  // Spoilers are folded in threads and profiles too: opening a conversation is no sign of wanting the ending.
+  const spoiler = useMemo(() => spoilerTopic(post, spoilers), [post, spoilers])
   const [unfolded, setUnfolded] = useState(false)
+  const [unspoiled, setUnspoiled] = useState(false)
   const [uncovered, setUncovered] = useState(false)
   const record = post.record as PostRecord
   const href = postUrl(post)
@@ -437,6 +516,16 @@ export const PostCard = memo(function PostCard({ item, current, fresh, opened }:
         reason={verdict.fold}
         locked={verdict.foldLocked}
         onShow={() => setUnfolded(true)}
+      />
+    )
+  }
+  if (spoiler && !unspoiled) {
+    return (
+      <Cover
+        className={`post folded spoiler${current ? ' current' : ''}`}
+        reason={`Possible spoiler: ${spoiler}`}
+        locked={false}
+        onShow={() => setUnspoiled(true)}
       />
     )
   }
