@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { FakeBluesky, ME, makePost, person, type Post } from './fake-bluesky'
 
 const alice = person('alice')
@@ -715,8 +715,95 @@ test.describe('writing posts', () => {
     expect(embed.images).toHaveLength(1)
     expect(embed.images[0]).toMatchObject({ alt: 'A single red dot', image: { $type: 'blob' } })
   })
+
+  /** Chooses a file as the picker would, without needing one on disk. */
+  const pick = (composer: Locator, base64: string, name: string, type: string) =>
+    composer.locator('input[type=file]').evaluate(
+      (input: HTMLInputElement, { base64, name, type }) => {
+        const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+        const files = new DataTransfer()
+        files.items.add(new File([bytes], name, { type }))
+        input.files = files.files
+        input.dispatchEvent(new Event('change', { bubbles: true }))
+      },
+      { base64, name, type },
+    )
+
+  test('posts a video once Bluesky has processed it', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const finished = fake.videoJob
+    fake.videoJob = () => ({ state: 'JOB_STATE_ENCODING', progress: 40 })
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'New post' }).click()
+    const composer = page.getByRole('dialog', { name: 'New post' })
+    await composer.getByPlaceholder("What's up?").fill('a video')
+    await pick(composer, WEBM, 'clip.webm', 'video/webm')
+    await composer.getByLabel('Alt text').fill('A blue square turning purple')
+
+    // Posting now would leave the video out, so the button waits.
+    await expect(composer.getByText('Bluesky is processing the video… 40%')).toBeVisible()
+    const post = composer.getByRole('button', { name: 'Post', exact: true })
+    await expect(post).toBeDisabled()
+
+    fake.videoJob = finished
+    await expect(composer.getByText('Ready to post')).toBeVisible()
+    await post.click()
+    await expect(composer).toHaveCount(0)
+
+    expect([...fake.videoParts.keys()].sort()).toEqual([1, 2])
+    expect(posts(fake)[0].embed).toMatchObject({
+      $type: 'app.bsky.embed.video',
+      video: { $type: 'blob' },
+      alt: 'A blue square turning purple',
+      aspectRatio: { width: 64, height: 36 },
+    })
+  })
+
+  test('says why a video failed, and holds the post until it is dealt with', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const finished = fake.videoJob
+    fake.videoJob = () => ({ state: 'JOB_STATE_FAILED', failureCode: 'pds_upload_failure' })
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'New post' }).click()
+    const composer = page.getByRole('dialog', { name: 'New post' })
+    await composer.getByPlaceholder("What's up?").fill('a video')
+    await pick(composer, WEBM, 'clip.webm', 'video/webm')
+    await expect(composer.getByRole('alert')).toContainText('could not save it to your account')
+    await expect(composer.getByRole('button', { name: 'Post', exact: true })).toBeDisabled()
+
+    fake.videoJob = finished
+    await composer.getByRole('button', { name: 'Try again' }).click()
+    await expect(composer.getByText('Ready to post')).toBeVisible()
+  })
+
+  test('takes images or a video, not both', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'New post' }).click()
+    const composer = page.getByRole('dialog', { name: 'New post' })
+    await pick(composer, PNG, 'dot.png', 'image/png')
+    await expect(composer.getByTitle('Remove image')).toBeVisible()
+    await pick(composer, WEBM, 'clip.webm', 'video/webm')
+    await expect(composer.getByText('images or a video, not both')).toBeVisible()
+
+    await composer.getByTitle('Remove image').click()
+    await pick(composer, WEBM, 'clip.webm', 'video/webm')
+    await expect(composer.getByText('Ready to post')).toBeVisible()
+    await composer.getByTitle('Remove video').click()
+    await expect(composer.getByTitle('Remove video')).toHaveCount(0)
+  })
 })
 
 /** A 4×4 red PNG, base64-encoded. */
 const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGP4z8AARwzEcQCukw/x0F8jngAAAABJRU5ErkJggg=='
+
+/** One second of a 64×36 square changing colour (WebM, VP8), base64-encoded. */
+const WEBM =
+  'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAMXEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHYTbuMU6uEElTDZ1OsggElTbuMU6uEHFO7a1OsggLu7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsirXsYMPQkBNgI1MYXZmNjAuMTYuMTAxV0GNTGF2ZjYwLjE2LjEwMUSJiECPQAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYhoXAJjY3GzGZyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhAnvIargkLCBQLqBJJqBAlWwhFW5gQESVMNn/HNzoGPAgGfImkWjh0VOQ09ERVJEh41MYXZmNjAuMTYuMTAxc3PWY8CLY8WIaFwCY2NxsxlnyKFFo4dFTkNPREVSRIeUTGF2YzYwLjMxLjEwMiBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QULngQCjw4EAAICwAwCdASpAACQAAEcIhYWIhYSIAgICdaoD+AP6Agc7evkIogU9EAD+/fVB/++qVGiQX/99VP/zsQnFrH/z6gCjrIEApwAxAgABEBAAGAAaTe/0ADa6xHMfAP7tr9+Hg2zDbdt/+cRNcExeX/GQo6yBAU0AMQIAARAQABgAGk3v9AA2usRzHwD+7a/fh4Nsw23bf/nETXBMXBnmAKOtgQH0ADECAAEQEAAYABpN7/QANrrEcx8A/u6Of67xtmG27b/89KC8tK8v+MgAo6yBApsAMQIAARAQABgAGk3v9AA2usRzHwD+7a/fh4Nsw23bf/npQXlpXl/xkKO/gQNBgFADAJ0BKkAAJAAARwiFhYiFhIgCAgJ1qgP4AgcI70meZjzcgJv/37S99pe+0v9e3/5xF+cRfnEX/m4AHFO7a6S7j7OBALeK94EB8YIBpvCBA7uRs4IDQbeL94EB8YIBpvCCAQE='

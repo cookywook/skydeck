@@ -1,4 +1,5 @@
 import type { BlobRef } from '@atproto/api'
+import type { UploadedVideo } from './video'
 
 export const MAX_IMAGES = 4
 /** Bluesky refuses image blobs larger than this. */
@@ -64,9 +65,20 @@ export async function prepareImage(file: Blob): Promise<PreparedImage> {
   }
 }
 
-/** The embed for a new post: its images, the post it quotes, both, or neither. */
-export function postEmbed(images: UploadedImage[], quote?: { uri: string; cid: string }) {
-  const media = images.length
+function videoEmbed({ blob, alt, width, height }: UploadedVideo) {
+  return {
+    $type: 'app.bsky.embed.video',
+    video: blob,
+    ...(alt.trim() && { alt: alt.trim() }),
+    ...(width && height && { aspectRatio: { width, height } }),
+  }
+}
+
+/** The embed for a new post: its images or video, the post it quotes, both, or neither. */
+export function postEmbed(images: UploadedImage[], quote?: { uri: string; cid: string }, video?: UploadedVideo) {
+  const media = video
+    ? videoEmbed(video)
+    : images.length
     ? {
         $type: 'app.bsky.embed.images',
         images: images.map((img) => ({

@@ -33,8 +33,12 @@ Sign in separately on each device. Each one then holds its own login, so they ca
 - Mute or block from someone's profile. Your moderation settings from Bluesky (content labels,
   labelers you subscribe to, muted words and hidden posts) apply here too: what Bluesky would hide
   is left out of columns, and folded with the reason in a thread or profile you opened.
-- Attach up to four images to a post or reply with **🖼 Image**, or paste or drop them into the composer.
+- Attach up to four images to a post or reply with **🖼 Image or video**, or paste or drop them into the composer.
   They are resized and re-encoded before upload, which also strips location data from photos.
+- Attach one video instead (MP4, MOV, WebM or MPEG, up to 10 minutes and 300 MB) the same way. It uploads and is
+  processed by Bluesky while you write, and **Post** waits until it is ready. Unlike images, the file is sent as it is,
+  including any location your camera saved in it. Bluesky takes videos only from accounts
+  with a confirmed email address, and limits how many you can upload in a day.
 - **✨** beside an image's alt text asks Claude to write it. This uses your own
   [Anthropic API key](https://console.anthropic.com/settings/keys), kept in local storage until you sign out and billed to you;
   the image goes straight from your browser to Anthropic.
@@ -64,7 +68,7 @@ Variables*), and enable Pages with GitHub Actions as the source. The sign-in dia
 
 ## Not yet
 
-Posting video, multiple accounts, changing moderation settings (do that in Bluesky), lists and DMs.
+Captions on videos you post, multiple accounts, changing moderation settings (do that in Bluesky), lists and DMs.
 
 ## Develop
 
@@ -82,6 +86,7 @@ npm run build
 - `src/lib/columns.ts` fetches and shapes each kind of column.
 - `src/lib/moderation.ts` applies your Bluesky moderation settings to posts.
 - `src/lib/spoilers.ts` decides which posts a spoiler shield folds.
+- `src/lib/video.ts` uploads a video to Bluesky's video service and waits for it to be processed.
 - `e2e/fake-bluesky.ts` stands in for Bluesky in the browser tests, with single-use refresh tokens
   a switchable network and requests that never get an answer, so the tests can check that a column never goes quietly stale.
 
