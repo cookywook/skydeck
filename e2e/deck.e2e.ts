@@ -291,7 +291,10 @@ test.describe('settings', () => {
 
   test('keeps the sound and desktop alert choices', async ({ context, page }) => {
     const fake = new FakeBluesky()
-    await context.grantPermissions(['notifications'])
+    // Headless Chromium always says "denied", whatever permissions the test grants.
+    await context.addInitScript(() => {
+      Object.defineProperty(Notification, 'permission', { get: () => 'granted' })
+    })
     await start(context, fake)
     await open(page)
 
