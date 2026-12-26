@@ -7,6 +7,8 @@ import type { BrowserContext, Route } from '@playwright/test'
  */
 
 export const ME = { did: 'did:plc:me', handle: 'me.test' }
+/** A second account the same person can sign in to. */
+export const WORK = { did: 'did:plc:work', handle: 'work.test' }
 
 let serial = 0
 /** A well-formed content ID; Bluesky's client rejects responses with malformed ones. Posts are told apart by URI. */
@@ -58,13 +60,15 @@ export interface ThreadNode {
 }
 
 export class FakeBluesky {
-  /** Refresh tokens the server still accepts. Using one spends it. */
-  private refreshTokens = new Set<string>()
-  /** The access token currently valid; any other is answered with ExpiredToken. */
-  private accessToken = ''
+  /** Refresh tokens the server still accepts, and the account each is for. Using one spends it. */
+  private refreshTokens = new Map<string, typeof ME>()
+  /** The access token currently valid for each account, by DID; any other is answered with ExpiredToken. */
+  private accessTokens = new Map<string, string>()
   private issued = 0
 
   timeline: Post[] = []
+  /** Home timelines for accounts that see something other than `timeline`, by DID. */
+  timelines = new Map<string, Post[]>()
   threads = new Map<string, { node: ThreadNode; parents: Post[] }>()
   profiles = new Map<string, Author & { followersCount?: number }>()
   authorFeeds = new Map<string, Post[]>()
@@ -85,10 +89,12 @@ export class FakeBluesky {
   /** Every XRPC method called, in order. */
   calls: string[] = []
   /** The records the page created, as it sent them. */
-  records: { collection: string; record: Record<string, any> }[] = []
+  records: { repo: string; collection: string; record: Record<string, any> }[] = []
   /** The reports the page sent, with the service each was addressed to. */
   reports: { body: Record<string, any>; proxy?: string }[] = []
 
+  /** Whose server each finished video was to be saved to, by DID. */
+  videoOwners: string[] = []
   /** The parts of videos the page uploaded, by number. */
   videoParts = new Map<number, number>()
   /** What the video service says when asked about a video it is processing. Replaced to hold or fail one. */
@@ -98,23 +104,29 @@ export class FakeBluesky {
   })
 
   /** Issues a login and returns the session as skydeck stores it. */
-  issueSession() {
+  issueSession(account = ME) {
     const n = ++this.issued
     const refreshJwt = `refresh-${n}`
-    this.refreshTokens.add(refreshJwt)
-    this.accessToken = `access-${n}`
-    return { ...ME, accessJwt: this.accessToken, refreshJwt, active: true }
+    const accessJwt = `access-${n}`
+    this.refreshTokens.set(refreshJwt, account)
+    this.accessTokens.set(account.did, accessJwt)
+    return { ...account, accessJwt, refreshJwt, active: true }
   }
 
   /** The login can no longer be renewed: another device spent the token, or it lapsed. */
   revokeAll() {
-    this.refreshTokens.clear()
-    this.accessToken = ''
+    for (const account of [ME, WORK]) this.revoke(account)
+  }
+
+  /** The same, for one account. */
+  revoke(account: typeof ME) {
+    for (const [token, owner] of this.refreshTokens) if (owner.did === account.did) this.refreshTokens.delete(token)
+    this.accessTokens.delete(account.did)
   }
 
   /** Access tokens last minutes; this ends the current one, so the next request must renew. */
   expireAccess() {
-    this.accessToken = `access-expired-${++this.issued}`
+    this.accessTokens.clear()
   }
 
   private listView(uri: string) {
@@ -195,22 +207,26 @@ export class FakeBluesky {
     const fail = (error: string, status = 400) => json({ error, message: error }, status)
 
     if (method === 'com.atproto.server.refreshSession') {
-      if (!this.refreshTokens.has(auth)) return fail('ExpiredToken')
+      const owner = this.refreshTokens.get(auth)
+      if (!owner) return fail('ExpiredToken')
       // Single use, as on Bluesky.
       this.refreshTokens.delete(auth)
-      const next = this.issueSession()
+      const next = this.issueSession(owner)
       return json({ ...next, didDoc: undefined })
     }
-    if (method === 'com.atproto.server.getSession') {
-      if (auth !== this.accessToken) return fail('ExpiredToken')
-      return json({ ...ME, active: true, emailConfirmed: true })
+    if (method === 'com.atproto.server.createSession') {
+      const { identifier } = route.request().postDataJSON() as { identifier: string }
+      const account = [ME, WORK].find((a) => a.handle === identifier)
+      return account ? json(this.issueSession(account)) : fail('AuthenticationRequired', 401)
     }
-    if (auth !== this.accessToken) return fail('ExpiredToken')
+    const me = [ME, WORK].find((a) => auth && this.accessTokens.get(a.did) === auth)
+    if (!me) return fail('ExpiredToken')
+    if (method === 'com.atproto.server.getSession') return json({ ...me, active: true, emailConfirmed: true })
 
     const q = url.searchParams
     switch (method) {
       case 'app.bsky.feed.getTimeline':
-        return json({ feed: this.timeline.map((post) => ({ post })) })
+        return json({ feed: (this.timelines.get(me.did) ?? this.timeline).map((post) => ({ post })) })
       case 'app.bsky.feed.getFeed':
         return json({ feed: (this.feeds.get(q.get('feed')!) ?? []).map((post) => ({ post })) })
       case 'app.bsky.feed.getListFeed': {
@@ -270,9 +286,9 @@ export class FakeBluesky {
       case 'app.bsky.feed.getAuthorFeed':
         return json({ feed: (this.authorFeeds.get(q.get('actor')!) ?? []).map((post) => ({ post })) })
       case 'com.atproto.repo.createRecord': {
-        const { collection, record } = route.request().postDataJSON() as { collection: string; record: Record<string, any> }
-        this.records.push({ collection, record })
-        return json({ uri: `at://${ME.did}/${collection}/3rec${this.calls.length}`, cid: CID })
+        const { repo, collection, record } = route.request().postDataJSON() as { repo: string; collection: string; record: Record<string, any> }
+        this.records.push({ repo, collection, record })
+        return json({ uri: `at://${me.did}/${collection}/3rec${this.calls.length}`, cid: CID })
       }
       case 'com.atproto.repo.uploadBlob': {
         const body = route.request().postDataBuffer()
@@ -280,13 +296,14 @@ export class FakeBluesky {
         return json({ blob: { $type: 'blob', ref: { $link: CID }, mimeType, size: body?.length ?? 0 } })
       }
       case 'com.atproto.server.getServiceAuth':
+        if (q.get('lxm') === 'com.atproto.repo.uploadBlob') this.videoOwners.push(me.did)
         return json({ token: `pass ${q.get('aud')} ${q.get('lxm')}` })
       case 'com.atproto.repo.deleteRecord':
         return json({})
       case 'com.atproto.moderation.createReport': {
         const body = route.request().postDataJSON() as Record<string, any>
         this.reports.push({ body, proxy: route.request().headers()['atproto-proxy'] })
-        return json({ id: this.reports.length, ...body, reportedBy: ME.did, createdAt: at(0) })
+        return json({ id: this.reports.length, ...body, reportedBy: me.did, createdAt: at(0) })
       }
       case 'app.bsky.graph.muteActor':
       case 'app.bsky.graph.unmuteActor':

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react'
 import { RichText, type AppBskyActorDefs, type AppBskyFeedDefs } from '@atproto/api'
-import { useApp, type Session } from '../hooks'
+import { useApp, type Account, type Accounts } from '../hooks'
 import { findList, myLists, parseFeedRef, parseListRef, type ColumnConfig, type ListChoice } from '../lib/columns'
 import { MAX_IMAGES, postEmbed, prepareImage, type PreparedImage } from '../lib/images'
 import { BLUESKY_SERVICE, serviceHost } from '../lib/service'
@@ -71,8 +71,22 @@ export function Modal({ title, onClose, onFiles, children }: ModalProps) {
   )
 }
 
-export function Login({ session, expired }: { session: Session; expired?: boolean }) {
-  const [handle, setHandle] = useState(session.handle)
+interface LoginProps {
+  accounts: Accounts
+  /** The account to sign in to again. */
+  account?: Account
+  /** A handle to start from. */
+  handle?: string
+  /** Its login lapsed while the deck was running. */
+  expired?: boolean
+  /** Offered when the deck is usable without this sign-in. */
+  onClose?(): void
+  /** Removes the account instead. */
+  onSignOut?(): void
+}
+
+export function Login({ accounts, account, handle: known = '', expired, onClose, onSignOut }: LoginProps) {
+  const [handle, setHandle] = useState(known)
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -82,7 +96,9 @@ export function Login({ session, expired }: { session: Session; expired?: boolea
     setBusy(true)
     setError('')
     try {
-      await session.login(handle.trim().replace(/^@/, ''), password)
+      await accounts.signIn(handle.trim().replace(/^@/, ''), password, account)
+      // The prompt for a lapsed login goes by itself once that account is back; closing it means "not now".
+      if (!expired) onClose?.()
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -97,8 +113,14 @@ export function Login({ session, expired }: { session: Session; expired?: boolea
   const mightBeSelfHosted = onBluesky && !!error && !/\.bsky\.social$/i.test(handle.trim())
 
   return (
-    <Modal title={expired ? 'Sign in again' : 'Sign in to Bluesky'}>
-      {expired && <p className="error">Your Bluesky login expired, so the columns have stopped updating.</p>}
+    <Modal title={expired ? 'Sign in again' : 'Sign in to Bluesky'} onClose={busy ? undefined : onClose}>
+      {expired && (
+        <p className="error">
+          {accounts.list.length > 1
+            ? `The login for @${known} expired, so the columns have stopped updating for that account.`
+            : 'Your Bluesky login expired, so the columns have stopped updating.'}
+        </p>
+      )}
       <form onSubmit={submit}>
         {!onBluesky && (
           <p className="muted small">
@@ -150,6 +172,16 @@ export function Login({ session, expired }: { session: Session; expired?: boolea
           </p>
         )}
         <div className="buttons">
+          {onSignOut && (
+            <button type="button" className="show-all" onClick={onSignOut} disabled={busy}>
+              Sign out of this account
+            </button>
+          )}
+          {onClose && (
+            <button type="button" onClick={onClose} disabled={busy}>
+              {expired ? 'Not now' : 'Cancel'}
+            </button>
+          )}
           <button type="submit" className="primary" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
@@ -159,7 +191,39 @@ export function Login({ session, expired }: { session: Session; expired?: boolea
   )
 }
 
+/** Chooses which account to act as. Draws nothing while there is only one. */
+export function AccountPicker({ label, value, onChange, disabled }: {
+  label: string
+  value: string
+  onChange(did: string): void
+  disabled?: boolean
+}) {
+  const { signedIn } = useApp()
+  if (signedIn.length < 2) return null
+  return (
+    <label>
+      {label}
+      <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
+        {signedIn.map((a) => (
+          <option key={a.did} value={a.did}>
+            @{a.session.handle}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+/** Which account a dialog acts as, starting from `initial` or the main account. */
+function useChosenAccount(initial?: string) {
+  const { signedIn } = useApp()
+  const [did, setDid] = useState(initial)
+  return [signedIn.find((a) => a.did === did) ?? signedIn[0], setDid] as const
+}
+
 interface ComposerProps {
+  /** The account to start from: for a reply or quote, the one whose column it was opened in. */
+  from?: string
   replyTo?: AppBskyFeedDefs.PostView
   /** A post to quote: it is embedded below the new post's text. */
   quote?: AppBskyFeedDefs.PostView
@@ -190,8 +254,9 @@ interface Attachment extends PreparedImage {
   alt: string
 }
 
-export function Composer({ replyTo, quote, onClose }: ComposerProps) {
-  const { session } = useApp()
+export function Composer({ from, replyTo, quote, onClose }: ComposerProps) {
+  const [account, setAccount] = useChosenAccount(from)
+  const { session } = account
   const [text, setText] = useState('')
   const [images, setImages] = useState<Attachment[]>([])
   const [preparing, setPreparing] = useState(0)
@@ -326,6 +391,8 @@ export function Composer({ replyTo, quote, onClose }: ComposerProps) {
     setBusy(true)
     setError('')
     try {
+      // Says plainly when the chosen account needs signing in to again.
+      await session.ensure()
       const rt = new RichText({ text: text.trim() })
       await rt.detectFacets(session.agent)
       const parent = replyTo && { uri: replyTo.uri, cid: replyTo.cid }
@@ -357,6 +424,7 @@ export function Composer({ replyTo, quote, onClose }: ComposerProps) {
       onClose={busy ? undefined : close}
       onFiles={busy ? undefined : attach}
     >
+      <AccountPicker label={replyTo ? 'Reply as' : 'Post as'} value={account.did} onChange={setAccount} disabled={busy} />
       {replyTo && <PostPreview post={replyTo} />}
       <textarea
         autoFocus
@@ -499,8 +567,10 @@ export function Composer({ replyTo, quote, onClose }: ComposerProps) {
   )
 }
 
-export function AddColumn({ onAdd, onClose }: { onAdd(c: ColumnConfig): void; onClose(): void }) {
-  const { session } = useApp()
+export function AddColumn({ onAdd: add, onClose }: { onAdd(c: ColumnConfig): void; onClose(): void }) {
+  const [account, setAccount] = useChosenAccount()
+  const { session } = account
+  const onAdd = (c: ColumnConfig) => add({ ...c, account: { did: account.did, handle: session.handle } })
   const [kind, setKind] = useState<ColumnConfig['kind']>('search')
   const [value, setValue] = useState('')
   /** The person's own lists, once asked for; null until Bluesky answers. */
@@ -581,6 +651,7 @@ export function AddColumn({ onAdd, onClose }: { onAdd(c: ColumnConfig): void; on
             <option value="notifications">Notifications</option>
           </select>
         </label>
+        <AccountPicker label="Account" value={account.did} onChange={setAccount} />
         {kind === 'list' && !lists && <p className="muted">Loading your lists…</p>}
         {kind === 'list' && listsFailed && (
           <p className="muted">Your own lists could not be loaded, but you can paste a link to one.</p>

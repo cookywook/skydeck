@@ -3,8 +3,9 @@ import { createRoot } from 'react-dom/client'
 import { AtpAgent } from '@atproto/api'
 import { App } from './App'
 import { armChime } from './lib/chime'
+import { Accounts } from './lib/accounts'
 import { withTimeout } from './lib/fetchTimeout'
-import { SessionManager, SessionStore } from './lib/session'
+import { SessionManager } from './lib/session'
 import './styles.css'
 
 // bsky.social routes sign-in for every Bluesky-hosted account; after login the
@@ -12,12 +13,16 @@ import './styles.css'
 // that server instead (SKYDECK_SERVICE, see vite.config.ts).
 const SERVICE = __SKYDECK_SERVICE__
 
-const session = new SessionManager(
-  new SessionStore(localStorage),
-  (persistSession) => new AtpAgent({ service: SERVICE, persistSession, fetch: withTimeout() }),
-  (agent, tokens) => {
-    agent.sessionManager.session = tokens
-  },
+const accounts = new Accounts(
+  localStorage,
+  (store) =>
+    new SessionManager(
+      store,
+      (persistSession) => new AtpAgent({ service: SERVICE, persistSession, fetch: withTimeout() }),
+      (agent, tokens) => {
+        agent.sessionManager.session = tokens
+      },
+    ),
 )
 
 // Inside another site's frame the deck could be overlaid to trick clicks on Like,
@@ -25,7 +30,7 @@ const session = new SessionManager(
 // so the app declines to start there.
 const framed = window.top !== window.self
 if (!framed) {
-  void session.start()
+  void accounts.start()
   armChime()
 }
 
@@ -39,7 +44,7 @@ createRoot(document.getElementById('root')!).render(
     <p className="splash muted">skydeck does not run inside another page.</p>
   ) : (
     <StrictMode>
-      <App session={session} />
+      <App accounts={accounts} />
     </StrictMode>
   ),
 )

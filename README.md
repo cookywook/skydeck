@@ -18,6 +18,9 @@ Sign in separately on each device. Each one then holds its own login, so they ca
   (paste a `bsky.app/profile/…/feed/…` link for a feed).
 - **Lists** follow a chosen group of people in a column of their own, replies included. Pick one of your own lists,
   or paste a `bsky.app/profile/…/lists/…` link to follow someone else's. Make and edit lists in Bluesky.
+- Sign in to several Bluesky accounts at once with **Add another account…** in Settings. Each column belongs to one
+  account, named in its header, where you can move it to another. Likes, replies, follows, mutes and moderation
+  settings in a column are that account's; the composer says which account it posts as and lets you change it.
 - **⚙** opens Settings, which holds everything else in one place, each option saying what is set now: the notification
   sound and desktop alerts, languages, spoiler shields, your Anthropic key, copying your setup to another
   device, and signing out.
@@ -42,12 +45,12 @@ Sign in separately on each device. Each one then holds its own login, so they ca
   including any location your camera saved in it. Bluesky takes videos only from accounts
   with a confirmed email address, and limits how many you can upload in a day.
 - **✨** beside an image's alt text asks Claude to write it. This uses your own
-  [Anthropic API key](https://console.anthropic.com/settings/keys), kept in local storage until you sign out and billed to you;
+  [Anthropic API key](https://console.anthropic.com/settings/keys), kept in local storage until you sign out of your last account and billed to you;
   the image goes straight from your browser to Anthropic.
 
 ## What is stored
 
-Everything stays in your browser's local storage: the login tokens Bluesky returns, your column list, your chosen languages and your spoiler shields.
+Everything stays in your browser's local storage: the login tokens Bluesky returns for each account, your column list, your chosen languages and your spoiler shields.
 The app password is sent only to Bluesky and is not kept. There is no skydeck server; the page is static
 files and talks directly to Bluesky.
 
@@ -58,7 +61,7 @@ the servers the page may talk to, and that list is fixed when the page is built,
 server you run yourself.
 
 To use an account on your own server (PDS), build a copy for it with `SKYDECK_SERVICE` set to the
-server's address:
+server's address (every account in that copy then has to be on that server):
 
 ```bash
 SKYDECK_SERVICE=https://pds.example.com npm run build
@@ -70,7 +73,7 @@ Variables*), and enable Pages with GitHub Actions as the source. The sign-in dia
 
 ## Not yet
 
-Captions on videos you post, multiple accounts, changing moderation settings (do that in Bluesky) and DMs.
+Captions on videos you post, changing moderation settings (do that in Bluesky) and DMs.
 
 ## Develop
 
@@ -82,7 +85,8 @@ npm run e2e     # browser tests of the built app against a fake Bluesky
 npm run build
 ```
 
-- `src/lib/session.ts` owns the login, including recovery when a refresh token is rejected.
+- `src/lib/accounts.ts` keeps the list of signed-in accounts and says which one each column belongs to.
+- `src/lib/session.ts` owns one account's login, including recovery when a refresh token is rejected.
 - `src/lib/poller.ts` is the polling loop and the wake-from-sleep detection.
 - `src/lib/fetchTimeout.ts` puts a time limit on every request to Bluesky, so one stuck request cannot hold up the rest.
 - `src/lib/columns.ts` fetches and shapes each kind of column.

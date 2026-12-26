@@ -1,12 +1,15 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { Modal } from './Dialogs'
+import type { Account } from '../hooks'
 import { alertsSupported } from '../lib/alerts'
 import { languageName } from '../lib/languages'
+import { needsSignIn } from '../lib/session'
 import { loadApiKey, saveApiKey } from '../lib/settings'
 import type { SpoilerShield } from '../lib/spoilers'
 
 interface SettingsProps {
-  handle: string
+  accounts: readonly Account[]
+  onAddAccount(): void
   sound: boolean
   onSound(on: boolean): void
   alerts: boolean
@@ -19,7 +22,7 @@ interface SettingsProps {
   onExport(): void
   /** Resolves to a message when the file could not be read. */
   onImport(file: File): Promise<string>
-  onSignOut(): void
+  onSignOut(account: Account): void
   onClose(): void
 }
 
@@ -37,7 +40,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
  * The sidebar used to hold a bare icon for each, and they were hard to tell apart.
  */
 export function Settings(props: SettingsProps) {
-  const { languages, shields } = props
+  const { accounts, languages, shields } = props
   const [alertNote, setAlertNote] = useState('')
   const [importNote, setImportNote] = useState('')
   const [hasKey, setHasKey] = useState(() => !!loadApiKey(localStorage))
@@ -141,11 +144,26 @@ export function Settings(props: SettingsProps) {
         )}
       </Section>
 
-      <Section title="Account">
-        <div className="setting-row">
-          <p className="muted">Signed in as @{props.handle}</p>
-          <button type="button" onClick={props.onSignOut}>
-            Sign out
+      <Section title={accounts.length > 1 ? 'Accounts' : 'Account'}>
+        {accounts.map((a, i) => (
+          <div key={a.did} className="setting-row">
+            <p className="muted">
+              {accounts.length === 1 ? 'Signed in as ' : ''}@{a.session.handle}
+              {accounts.length > 1 && i === 0 && ' (new posts start here)'}
+              {needsSignIn(a) && <span className="error"> · needs signing in again</span>}
+            </p>
+            <button
+              type="button"
+              aria-label={accounts.length > 1 ? `Sign out @${a.session.handle}` : undefined}
+              onClick={() => props.onSignOut(a)}
+            >
+              Sign out
+            </button>
+          </div>
+        ))}
+        <div className="buttons start">
+          <button type="button" onClick={props.onAddAccount}>
+            Add another account…
           </button>
         </div>
       </Section>

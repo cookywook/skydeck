@@ -48,6 +48,17 @@ export function useVideoDraft(agent: VideoAgent) {
     }
   }
 
+  // A finished video is saved to one account's server, where a post from another cannot use it,
+  // so switching account in the composer sends it again.
+  const uploadsAs = useRef(agent)
+  useEffect(() => {
+    if (uploadsAs.current === agent) return
+    uploadsAs.current = agent
+    if (!video) return
+    current.current?.upload.abort()
+    void start(video.file, video.url, video.alt)
+  }, [agent])
+
   return {
     video,
     add: (file: File) => {
