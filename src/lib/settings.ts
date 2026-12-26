@@ -48,6 +48,9 @@ export function parseColumns(json: string): ColumnConfig[] {
       case 'feed':
         if (typeof c.feed === 'string') return { id, kind: 'feed', title, feed: c.feed }
         break
+      case 'list':
+        if (typeof c.list === 'string') return { id, kind: 'list', title, list: c.list }
+        break
       case 'search':
         if (typeof c.query === 'string') return { id, kind: 'search', title, query: c.query }
         break

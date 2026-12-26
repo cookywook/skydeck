@@ -18,6 +18,7 @@ export type ColumnConfig = {
   | { id: string; kind: 'home'; title: string }
   | { id: string; kind: 'notifications'; title: string }
   | { id: string; kind: 'feed'; title: string; feed: string }
+  | { id: string; kind: 'list'; title: string; list: string }
   | { id: string; kind: 'search'; title: string; query: string }
 )
 
@@ -42,7 +43,8 @@ const MAX_ITEMS = 300
 
 /** How often each kind of column polls. */
 export function pollInterval(c: ColumnConfig): number {
-  return c.kind === 'home' || c.kind === 'notifications' ? 15_000 : c.kind === 'search' ? 30_000 : 60_000
+  if (c.kind === 'home' || c.kind === 'notifications') return 15_000
+  return c.kind === 'search' || c.kind === 'list' ? 30_000 : 60_000
 }
 
 export async function fetchColumn(agent: AtpAgent, c: ColumnConfig, cursor?: string): Promise<Page> {
@@ -54,6 +56,11 @@ export async function fetchColumn(agent: AtpAgent, c: ColumnConfig, cursor?: str
     }
     case 'feed': {
       const { data } = await agent.app.bsky.feed.getFeed({ feed: c.feed, limit: PAGE, cursor })
+      return { items: data.feed.map(feedItem), cursor: data.cursor }
+    }
+    case 'list': {
+      // Unlike Home, replies are kept: a list is there to follow what its members say, whoever you follow yourself.
+      const { data } = await agent.app.bsky.feed.getListFeed({ list: c.list, limit: PAGE, cursor })
       return { items: data.feed.map(feedItem), cursor: data.cursor }
     }
     case 'search': {
@@ -363,6 +370,36 @@ export async function parseFeedRef(input: string, resolveHandle: (handle: string
   if (!m) throw new Error('Paste a bsky.app feed link or an at:// feed address.')
   const did = m[1].startsWith('did:') ? m[1] : await resolveHandle(m[1])
   return `at://${did}/app.bsky.feed.generator/${m[2]}`
+}
+
+/** As parseFeedRef, for lists: accepts an at:// list URI or a bsky.app list link. */
+export async function parseListRef(input: string, resolveHandle: (handle: string) => Promise<string>): Promise<string> {
+  const text = input.trim()
+  if (/^at:\/\/did:[a-z]+:[^/]+\/app\.bsky\.graph\.list\/[^/]+$/.test(text)) return text
+  const m = text.match(/^https?:\/\/bsky\.app\/profile\/([^/]+)\/lists\/([^/?#]+)/)
+  if (!m) throw new Error('Paste a bsky.app list link or an at:// list address.')
+  const did = m[1].startsWith('did:') ? m[1] : await resolveHandle(m[1])
+  return `at://${did}/app.bsky.graph.list/${m[2]}`
+}
+
+export interface ListChoice {
+  uri: string
+  name: string
+}
+
+const CURATED = 'app.bsky.graph.defs#curatelist'
+
+/** The lists of people this account has made, leaving out those kept for muting or blocking. */
+export async function myLists(agent: AtpAgent): Promise<ListChoice[]> {
+  const { data } = await agent.app.bsky.graph.getLists({ actor: agent.assertDid, limit: 100 })
+  return data.lists.filter((l) => l.purpose === CURATED).map(({ uri, name }) => ({ uri, name }))
+}
+
+/** Looks up a pasted list, refusing one kept for muting or blocking: its members' posts are not there to be read. */
+export async function findList(agent: AtpAgent, uri: string): Promise<ListChoice> {
+  const { data } = await agent.app.bsky.graph.getList({ list: uri, limit: 1 })
+  if (data.list.purpose !== CURATED) throw new Error('That list is for muting or blocking people, so it cannot be a column.')
+  return { uri: data.list.uri, name: data.list.name }
 }
 
 export function postUrl(post: PostView): string {

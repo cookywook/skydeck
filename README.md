@@ -1,6 +1,6 @@
 # skydeck
 
-A small multi-column Bluesky client: Home, Notifications, feeds and saved searches side by side.
+A small multi-column Bluesky client: Home, Notifications, feeds, lists and saved searches side by side.
 
 It exists because a deck-style client should never go quietly stale. Every column shows when it last
 updated, and a login that can no longer be renewed produces a sign-in prompt rather than old posts.
@@ -14,8 +14,10 @@ as app* to give it its own window.
 
 Sign in separately on each device. Each one then holds its own login, so they cannot invalidate each other.
 
-- **✎** writes a new post (⌘/Ctrl + Enter sends) and **＋** adds a search or feed column
-  (paste a `bsky.app/profile/…/feed/…` link).
+- **✎** writes a new post (⌘/Ctrl + Enter sends) and **＋** adds a search, feed or list column
+  (paste a `bsky.app/profile/…/feed/…` link for a feed).
+- **Lists** follow a chosen group of people in a column of their own, replies included. Pick one of your own lists,
+  or paste a `bsky.app/profile/…/lists/…` link to follow someone else's. Make and edit lists in Bluesky.
 - Sign in to several Bluesky accounts at once with **Add another account…** in Settings. Each column belongs to one
   account, named in its header, where you can move it to another. Likes, replies, follows, mutes and moderation
   settings in a column are that account's; the composer says which account it posts as and lets you change it.
@@ -23,8 +25,8 @@ Sign in separately on each device. Each one then holds its own login, so they ca
   sound and desktop alerts, languages, spoiler shields, your Anthropic key, copying your setup to another
   device, and signing out.
 - **Languages** chooses which languages feed and search columns show. A post that does not say its language
-  is judged by its text, in the browser, and kept when that is too short to tell. Home and Notifications
-  always show everything.
+  is judged by its text, in the browser, and kept when that is too short to tell. Home, lists and
+  Notifications always show everything.
 - **Spoilers** hides spoilers for a topic, such as a film that has just come out, for a few days up to three months.
   Give the topic and any other words that give it away. Posts that mention them, in their text, image
   descriptions, link previews or a quoted post, are folded with the topic named, in every column and thread,
@@ -71,7 +73,7 @@ Variables*), and enable Pages with GitHub Actions as the source. The sign-in dia
 
 ## Not yet
 
-Captions on videos you post, changing moderation settings (do that in Bluesky), lists and DMs.
+Captions on videos you post, changing moderation settings (do that in Bluesky) and DMs.
 
 ## Develop
 

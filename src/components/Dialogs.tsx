@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react'
 import { RichText, type AppBskyActorDefs, type AppBskyFeedDefs } from '@atproto/api'
 import { useApp, type Account, type Accounts } from '../hooks'
-import { parseFeedRef, type ColumnConfig } from '../lib/columns'
+import { findList, myLists, parseFeedRef, parseListRef, type ColumnConfig, type ListChoice } from '../lib/columns'
 import { MAX_IMAGES, postEmbed, prepareImage, type PreparedImage } from '../lib/images'
 import { BLUESKY_SERVICE, serviceHost } from '../lib/service'
 import { loadApiKey, newId, saveApiKey } from '../lib/settings'
@@ -573,8 +573,40 @@ export function AddColumn({ onAdd: add, onClose }: { onAdd(c: ColumnConfig): voi
   const onAdd = (c: ColumnConfig) => add({ ...c, account: { did: account.did, handle: session.handle } })
   const [kind, setKind] = useState<ColumnConfig['kind']>('search')
   const [value, setValue] = useState('')
+  /** The person's own lists, once asked for; null until Bluesky answers. */
+  const [lists, setLists] = useState<ListChoice[] | null>(null)
+  const [listsFailed, setListsFailed] = useState(false)
+  /** The chosen list's address, or '' to paste a link instead. */
+  const [listUri, setListUri] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (kind !== 'list') return
+    let live = true
+    setLists(null)
+    setListsFailed(false)
+    session
+      .ensure()
+      .then(() => myLists(session.agent))
+      .then((found) => {
+        if (!live) return
+        setLists(found)
+        setListUri(found[0]?.uri ?? '')
+      })
+      .catch(() => {
+        // A link still works, so failing to fetch the choices does not block adding a list.
+        if (!live) return
+        setLists([])
+        setListUri('')
+        setListsFailed(true)
+      })
+    return () => {
+      live = false
+    }
+  }, [kind, session])
+
+  const needsText = kind === 'search' || kind === 'feed' || (kind === 'list' && !!lists && !listUri)
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -587,7 +619,15 @@ export function AddColumn({ onAdd: add, onClose }: { onAdd(c: ColumnConfig): voi
       else if (kind === 'search') onAdd({ id, kind, title: value.trim(), query: value.trim() })
       else {
         const agent = session.agent
-        const feed = await parseFeedRef(value, async (handle) => (await agent.resolveHandle({ handle })).data.did)
+        const resolve = async (handle: string) => (await agent.resolveHandle({ handle })).data.did
+        if (kind === 'list') {
+          const own = lists?.find((l) => l.uri === listUri)
+          const list = own ?? (await findList(agent, await parseListRef(value, resolve)))
+          onAdd({ id, kind, title: list.name, list: list.uri })
+          onClose()
+          return
+        }
+        const feed = await parseFeedRef(value, resolve)
         const info = await agent.app.bsky.feed.getFeedGenerator({ feed })
         onAdd({ id, kind, title: info.data.view.displayName, feed })
       }
@@ -606,19 +646,39 @@ export function AddColumn({ onAdd: add, onClose }: { onAdd(c: ColumnConfig): voi
           <select value={kind} onChange={(e) => setKind(e.target.value as ColumnConfig['kind'])}>
             <option value="search">Search</option>
             <option value="feed">Feed</option>
+            <option value="list">List</option>
             <option value="home">Home timeline</option>
             <option value="notifications">Notifications</option>
           </select>
         </label>
         <AccountPicker label="Account" value={account.did} onChange={setAccount} />
-        {(kind === 'search' || kind === 'feed') && (
+        {kind === 'list' && !lists && <p className="muted">Loading your lists…</p>}
+        {kind === 'list' && listsFailed && (
+          <p className="muted">Your own lists could not be loaded, but you can paste a link to one.</p>
+        )}
+        {kind === 'list' && !!lists?.length && (
           <label>
-            {kind === 'search' ? 'Search for' : 'Feed link'}
+            List
+            <select value={listUri} onChange={(e) => setListUri(e.target.value)}>
+              {lists.map((l) => (
+                <option key={l.uri} value={l.uri}>
+                  {l.name}
+                </option>
+              ))}
+              <option value="">Another list, by link…</option>
+            </select>
+          </label>
+        )}
+        {needsText && (
+          <label>
+            {kind === 'search' ? 'Search for' : kind === 'list' ? 'List link' : 'Feed link'}
             <input
               autoFocus
               value={value}
               onChange={(e) => setValue(e.target.value)}
-              placeholder={kind === 'search' ? 'words or #hashtag' : 'https://bsky.app/profile/…/feed/…'}
+              placeholder={
+                kind === 'search' ? 'words or #hashtag' : `https://bsky.app/profile/…/${kind === 'list' ? 'lists' : 'feed'}/…`
+              }
               required
             />
           </label>
@@ -628,7 +688,7 @@ export function AddColumn({ onAdd: add, onClose }: { onAdd(c: ColumnConfig): voi
           <button type="button" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="primary" disabled={busy}>
+          <button type="submit" className="primary" disabled={busy || (kind === 'list' && !lists)}>
             Add
           </button>
         </div>
@@ -644,8 +704,9 @@ export function AddColumn({ onAdd: add, onClose }: { onAdd(c: ColumnConfig): voi
 export function Languages({ chosen, onSave, onClose }: { chosen: readonly string[]; onSave(l: string[]): void; onClose(): void }) {
   const [picked, setPicked] = useState<string[]>([...chosen])
   const [other, setOther] = useState('')
-  // Codes chosen earlier that are not in the usual list still get a box, so they can be unticked.
-  const offered = [...COMMON_LANGUAGES, ...picked.filter((l) => !COMMON_LANGUAGES.includes(l))]
+  // Codes chosen earlier that are not in the usual list still get a box, so they can be unticked,
+  // and it stays there once unticked in case that was a slip.
+  const offered = [...COMMON_LANGUAGES, ...chosen.filter((l) => !COMMON_LANGUAGES.includes(l))]
   const toggle = (code: string, on: boolean) =>
     setPicked((p) => (on ? [...p.filter((l) => l !== code), code] : p.filter((l) => l !== code)))
 
@@ -660,7 +721,7 @@ export function Languages({ chosen, onSave, onClose }: { chosen: readonly string
       <form onSubmit={submit}>
         <p className="muted">
           Feed and search columns show only posts in the languages ticked here. A post that does not say its
-          language is judged by its text, and kept when that is too short to tell. Home and Notifications show
+          language is judged by its text, and kept when that is too short to tell. Home, lists and Notifications show
           everything. Tick none to see every language.
         </p>
         <div className="languages">

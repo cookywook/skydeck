@@ -74,6 +74,10 @@ export class FakeBluesky {
   authorFeeds = new Map<string, Post[]>()
   /** Custom feeds by at:// URI. */
   feeds = new Map<string, Post[]>()
+  /** Lists by at:// URI, with the posts their members made. */
+  lists = new Map<string, { name: string; purpose: 'curatelist' | 'modlist'; posts: Post[] }>()
+  /** Who liked which post, newest first. */
+  likes: { by: Author; post: Post }[] = []
   /** What every search finds. */
   searchResults: Post[] = []
   /** When set, every request fails as if the network were down. */
@@ -123,6 +127,11 @@ export class FakeBluesky {
   /** Access tokens last minutes; this ends the current one, so the next request must renew. */
   expireAccess() {
     this.accessTokens.clear()
+  }
+
+  private listView(uri: string) {
+    const { name, purpose } = this.lists.get(uri)!
+    return { uri, cid: CID, name, purpose: `app.bsky.graph.defs#${purpose}`, creator: ME, indexedAt: at(1) }
   }
 
   async install(context: BrowserContext) {
@@ -220,12 +229,35 @@ export class FakeBluesky {
         return json({ feed: (this.timelines.get(me.did) ?? this.timeline).map((post) => ({ post })) })
       case 'app.bsky.feed.getFeed':
         return json({ feed: (this.feeds.get(q.get('feed')!) ?? []).map((post) => ({ post })) })
+      case 'app.bsky.feed.getListFeed': {
+        const list = this.lists.get(q.get('list')!)
+        return list ? json({ feed: list.posts.map((post) => ({ post })) }) : fail('UnknownList')
+      }
+      case 'app.bsky.graph.getLists':
+        return json({ lists: [...this.lists.keys()].filter((uri) => uri.startsWith(`at://${q.get('actor')}/`)).map((uri) => this.listView(uri)) })
+      case 'app.bsky.graph.getList': {
+        const uri = q.get('list')!
+        return this.lists.has(uri) ? json({ list: this.listView(uri), items: [] }) : fail('InvalidRequest')
+      }
+      case 'com.atproto.identity.resolveHandle':
+        return json({ did: `did:plc:${q.get('handle')!.replace('.test', '')}` })
       case 'app.bsky.feed.searchPosts':
         return json({ posts: this.searchResults })
       case 'app.bsky.notification.listNotifications':
-        return json({ notifications: [] })
+        return json({
+          notifications: this.likes.map(({ by, post }, i) => ({
+            uri: `at://${by.did}/app.bsky.feed.like/like${i}`,
+            cid: CID,
+            author: by,
+            reason: 'like',
+            reasonSubject: post.uri,
+            record: { $type: 'app.bsky.feed.like', subject: { uri: post.uri, cid: post.cid }, createdAt: at(1) },
+            isRead: false,
+            indexedAt: at(1),
+          })),
+        })
       case 'app.bsky.feed.getPosts':
-        return json({ posts: [] })
+        return json({ posts: this.likes.map((l) => l.post).filter((p) => q.getAll('uris').includes(p.uri)) })
       case 'app.bsky.actor.getPreferences':
         return json({ preferences: [] })
       case 'app.bsky.labeler.getServices':
