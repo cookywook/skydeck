@@ -1,7 +1,8 @@
 /** Bluesky answers in well under a second; a request still waiting after this is stuck, not slow. */
 export const REQUEST_TIMEOUT_MS = 20_000
-/** Sending an image can take a while on a slow connection. */
+/** Sending an image, or having Bluesky put a video's parts together, can take a while. */
 export const UPLOAD_TIMEOUT_MS = 120_000
+const LONG_REQUESTS = /\/(com\.atproto\.repo\.uploadBlob|app\.bsky\.video\.finishUpload)$/
 
 export const TIMEOUT_MESSAGE = 'Bluesky took too long to answer. Retrying.'
 
@@ -21,7 +22,7 @@ export function withTimeout(base: typeof fetch = (...a) => globalThis.fetch(...a
   return (input, init) => {
     const req = new Request(input, init)
     // Decided by what is sent rather than by method: renewing the login is a POST too.
-    const ms = new URL(req.url).pathname.endsWith('/com.atproto.repo.uploadBlob') ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS
+    const ms = LONG_REQUESTS.test(new URL(req.url).pathname) ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS
     const ctrl = new AbortController()
     const outer = req.signal
     if (outer.aborted) ctrl.abort(outer.reason)

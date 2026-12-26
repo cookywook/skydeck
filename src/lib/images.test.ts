@@ -33,6 +33,22 @@ describe('postEmbed', () => {
     expect(postEmbed([], quote)).toEqual({ $type: 'app.bsky.embed.record', record: quote })
   })
 
+  it('embeds a video with its shape, leaving out alt text that was not written', () => {
+    expect(postEmbed([], undefined, { blob, alt: ' ', width: 64, height: 36 })).toEqual({
+      $type: 'app.bsky.embed.video',
+      video: blob,
+      aspectRatio: { width: 64, height: 36 },
+    })
+  })
+
+  it('combines a video and a quote', () => {
+    expect(postEmbed([], quote, { blob, alt: 'a wave' })).toEqual({
+      $type: 'app.bsky.embed.recordWithMedia',
+      record: { $type: 'app.bsky.embed.record', record: quote },
+      media: { $type: 'app.bsky.embed.video', video: blob, alt: 'a wave' },
+    })
+  })
+
   it('combines images and a quote', () => {
     expect(postEmbed([image], quote)).toMatchObject({
       $type: 'app.bsky.embed.recordWithMedia',

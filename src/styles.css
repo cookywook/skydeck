@@ -948,6 +948,33 @@ button.who.inline .avatar {
   max-height: calc(8lh + 10px);
 }
 
+.attachment.video .thumb {
+  aspect-ratio: 16 / 9;
+}
+
+.attachment.video video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.attachment.video p {
+  margin: 0;
+}
+
+.video-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.video-status progress {
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  accent-color: var(--accent);
+}
+
 .buttons .add-image {
   margin-right: auto;
 }
