@@ -44,6 +44,9 @@ export interface AppContext {
   /** Mutes and blocks made in this window, applied before Bluesky's next answer reflects them. */
   accounts: AccountOverrides
   setAccount(did: string, change: { muted?: boolean; blocking?: string }): void
+  /** Posts deleted in this window, by URI, by any account. Bluesky can go on returning one for a few seconds. */
+  deleted: ReadonlySet<string>
+  postDeleted(uri: string): void
   /** The languages feed and search columns show, as base codes ("en"); empty shows every language. */
   languages: readonly string[]
   /** Spoiler shields still running: posts on these topics are folded everywhere. */

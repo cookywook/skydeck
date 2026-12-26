@@ -11,7 +11,7 @@ import {
 } from '@atproto/api'
 import { useApp, useNow } from '../hooks'
 import { createPortal } from 'react-dom'
-import { BlockDialog, ReportDialog, useEscape } from './Dialogs'
+import { BlockDialog, DeletePostDialog, ReportDialog, useEscape } from './Dialogs'
 import { judgePost } from '../lib/moderation'
 import { spoilerTopic } from '../lib/spoilers'
 import { misleadingHost, NOTIF_TEXT, postTime, postUrl, relativeTime, type Author, type Item } from '../lib/columns'
@@ -191,7 +191,9 @@ function Media({ embed, href }: { embed: unknown; href: string }) {
 }
 
 function Quote({ record: quoted }: { record: unknown }) {
-  const record = asViewRecord(quoted)
+  const { deleted } = useApp()
+  const found = asViewRecord(quoted)
+  const record = found && !deleted.has(found.uri) ? found : undefined
   const open = useOpenThread(record?.uri)
   if (!record) {
     return <div className="quote muted">Quoted post unavailable</div>
@@ -357,13 +359,15 @@ function useMuteAuthor(author: PostView['author']) {
 }
 
 function Actions({ post }: { post: PostView }) {
-  const { session, compose, quote } = useApp()
+  const { session, signedIn, compose, quote } = useApp()
   const [menu, setMenu] = useState<'repost' | 'more'>()
-  const [dialog, setDialog] = useState<'block' | 'report'>()
+  const [dialog, setDialog] = useState<'block' | 'report' | 'delete'>()
   const repostButton = useRef<HTMLButtonElement>(null)
   const moreButton = useRef<HTMLButtonElement>(null)
   const agent = session.agent
   const mine = post.author.did === session.did
+  // The post may be by another account signed in here, which can delete it from any column.
+  const owner = signedIn.find((a) => a.did === post.author.did)
   const mute = useMuteAuthor(post.author)
   const like = useToggle(
     post.viewer?.like,
@@ -406,7 +410,7 @@ function Actions({ post }: { post: PostView }) {
         </svg>
         {like.count || ''}
       </button>
-      {!mine && (
+      {(owner || !mine) && (
         <button
           ref={moreButton}
           type="button"
@@ -436,9 +440,14 @@ function Actions({ post }: { post: PostView }) {
           trigger={moreButton}
           className="end"
           items={[
-            { label: `${mute.muted ? 'Unmute' : 'Mute'} @${post.author.handle}`, onPick: mute.toggle },
-            { label: `Block @${post.author.handle}`, danger: true, onPick: () => setDialog('block') },
-            { label: 'Report post', danger: true, onPick: () => setDialog('report') },
+            ...(owner ? [{ label: 'Delete post', danger: true, onPick: () => setDialog('delete') }] : []),
+            ...(mine
+              ? []
+              : [
+                  { label: `${mute.muted ? 'Unmute' : 'Mute'} @${post.author.handle}`, onPick: mute.toggle },
+                  { label: `Block @${post.author.handle}`, danger: true, onPick: () => setDialog('block') },
+                  { label: 'Report post', danger: true, onPick: () => setDialog('report') },
+                ]),
           ]}
           onClose={() => setMenu(undefined)}
         />
@@ -446,6 +455,11 @@ function Actions({ post }: { post: PostView }) {
       {dialog === 'block' && (
         <PostDialog>
           <BlockDialog author={post.author} onClose={() => setDialog(undefined)} />
+        </PostDialog>
+      )}
+      {dialog === 'delete' && owner && (
+        <PostDialog>
+          <DeletePostDialog post={post} owner={owner} onClose={() => setDialog(undefined)} />
         </PostDialog>
       )}
       {dialog === 'report' && (
@@ -495,7 +509,7 @@ function Cover({ reason, locked, onShow, className }: { reason: string; locked: 
 /** Memoised: a column re-renders on every poll and clock tick, and most of its posts have not changed. */
 export const PostCard = memo(function PostCard({ item, current, fresh, opened }: PostCardProps) {
   const { post } = item
-  const { moderation, accounts, spoilers } = useApp()
+  const { moderation, accounts, deleted, spoilers } = useApp()
   const verdict = useMemo(
     () => judgePost(post, moderation, opened || current ? 'thread' : 'list', accounts),
     [post, moderation, accounts, opened, current],
@@ -508,6 +522,8 @@ export const PostCard = memo(function PostCard({ item, current, fresh, opened }:
   const record = post.record as PostRecord
   const href = postUrl(post)
   const open = useOpenThread(current ? undefined : post.uri)
+  // Columns leave a deleted post out; an open thread or profile says where it was.
+  if (deleted.has(post.uri)) return <p className={`post muted${current ? ' current' : ''}`}>Post deleted</p>
   if (verdict.drop) return null
   if (verdict.fold && !unfolded) {
     return (
@@ -581,14 +597,16 @@ interface NotifCardProps {
 }
 
 export const NotifCard = memo(function NotifCard({ item, fresh }: NotifCardProps) {
-  const { spoilers } = useApp()
+  const { deleted, spoilers } = useApp()
   const [first, ...rest] = item.authors
-  const subject = item.subject?.record as PostRecord | undefined
+  // Once your post is deleted the row stays, since the like did happen, but there is nothing left to open.
+  const post = item.subject && !deleted.has(item.subject.uri) ? item.subject : undefined
+  const subject = post?.record as PostRecord | undefined
   // The post may be one of someone else's that you reposted. The text goes, but the row still opens it.
-  const spoiler = useMemo(() => item.subject && spoilerTopic(item.subject, spoilers), [item.subject, spoilers])
-  const open = useOpenThread(item.subject?.uri)
+  const spoiler = useMemo(() => post && spoilerTopic(post, spoilers), [post, spoilers])
+  const open = useOpenThread(post?.uri)
   return (
-    <article className={`post notif${item.subject ? ' clickable' : ''}${fresh ? ' fresh' : ''}`} onClick={open}>
+    <article className={`post notif${post ? ' clickable' : ''}${fresh ? ' fresh' : ''}`} onClick={open}>
       <div className="byline">
         <span className={`notif-icon ${item.reason.includes('like') ? 'like' : ''}`}>
           {item.reason.includes('like') ? '♥' : item.reason.includes('repost') ? '⇄' : '＋'}
@@ -609,9 +627,9 @@ export const NotifCard = memo(function NotifCard({ item, fresh }: NotifCardProps
         {rest.length > 0 && ` and ${rest.length} other${rest.length > 1 ? 's' : ''}`}{' '}
         {NOTIF_TEXT[item.reason] ?? item.reason}
       </div>
-      {item.reason.endsWith('-via-repost') && item.subject && (
+      {item.reason.endsWith('-via-repost') && post && (
         <div className="context">
-          ⟳ Your repost of <Who author={item.subject.author}>{displayName(item.subject.author)}</Who>
+          ⟳ Your repost of <Who author={post.author}>{displayName(post.author)}</Who>
         </div>
       )}
       {subject?.text && <div className="body muted">{spoiler ? `Possible spoiler: ${spoiler}` : subject.text}</div>}

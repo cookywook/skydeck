@@ -716,7 +716,93 @@ test.describe('blocking and reporting from a post', () => {
     const column = await open(page)
 
     await expect(column.getByText('my own post')).toBeVisible()
-    await expect(column.locator('.post', { hasText: 'my own post' }).getByTitle('More options')).toHaveCount(0)
+    await column.locator('.post', { hasText: 'my own post' }).getByTitle('More options').click()
+    await expect(column.getByRole('menuitem')).toHaveText(['Delete post'])
+  })
+})
+
+test.describe('deleting your own post', () => {
+  const askToDelete = async (page: Page, column: Locator, text: string) => {
+    const post = column.locator('.post', { hasText: text })
+    await post.getByTitle('More options').click()
+    await post.getByRole('menuitem', { name: 'Delete post' }).click()
+    return page.getByRole('dialog', { name: 'Delete this post?' })
+  }
+
+  test('deletes it after asking, and it stays gone while Bluesky catches up', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const typo = makePost({ ...ME }, 'a post with a tpyo')
+    fake.timeline = [typo, makePost(alice, 'alice stays')]
+    await start(context, fake)
+    const column = await open(page)
+
+    const dialog = await askToDelete(page, column, 'tpyo')
+    await expect(dialog).toContainText('a post with a tpyo')
+    await expect(dialog).toContainText('cannot be undone')
+    expect(fake.deletedRecords).toEqual([])
+    await dialog.getByRole('button', { name: 'Delete' }).click()
+
+    await expect(dialog).toHaveCount(0)
+    await expect(column.getByText('tpyo')).toHaveCount(0)
+    expect(fake.deletedRecords).toEqual([typo.uri])
+
+    // The timeline still returns the deleted post, alongside a newer one.
+    fake.timeline = [makePost(bob, 'something newer'), ...fake.timeline]
+    await refresh(page)
+    await expect(column.getByText('something newer')).toBeVisible()
+    await expect(column.getByText('alice stays')).toBeVisible()
+    await expect(column.getByText('tpyo')).toHaveCount(0)
+  })
+
+  test('Cancel keeps the post', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost({ ...ME }, 'worth keeping')]
+    await start(context, fake)
+    const column = await open(page)
+
+    const dialog = await askToDelete(page, column, 'worth keeping')
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+    await expect(dialog).toHaveCount(0)
+    await expect(column.getByText('worth keeping')).toBeVisible()
+    expect(fake.calls).not.toContain('com.atproto.repo.deleteRecord')
+  })
+
+  test('says so when Bluesky refuses, and leaves the post in place', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost({ ...ME }, 'still public')]
+    fake.failing.add('com.atproto.repo.deleteRecord')
+    await start(context, fake)
+    const column = await open(page)
+
+    const dialog = await askToDelete(page, column, 'still public')
+    await dialog.getByRole('button', { name: 'Delete' }).click()
+    await expect(dialog.locator('.error')).toBeVisible()
+    await expect(column.getByText('still public')).toBeVisible()
+
+    fake.failing.clear()
+    await dialog.getByRole('button', { name: 'Delete' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(column.getByText('still public')).toHaveCount(0)
+    await expect(column.getByText('Nothing here yet.')).toBeVisible()
+  })
+
+  test('an open thread says where the post was', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const root = makePost({ ...ME }, 'my question')
+    const answer = makePost(alice, 'an answer')
+    fake.timeline = [root]
+    fake.threads.set(root.uri, { node: { post: root, replies: [{ post: answer, replies: [] }] }, parents: [] })
+    await start(context, fake)
+    const column = await open(page)
+    await column.getByText('my question').click()
+
+    const panel = column.locator('.panel')
+    const dialog = await askToDelete(page, panel, 'my question')
+    await dialog.getByRole('button', { name: 'Delete' }).click()
+    await expect(panel.getByText('Post deleted')).toBeVisible()
+    await expect(panel.getByText('an answer')).toBeVisible()
+    await expect(column.getByText('my question')).toHaveCount(0)
   })
 })
 
@@ -969,6 +1055,29 @@ test.describe('several accounts', () => {
     await post.getByRole('button', { name: 'Post', exact: true }).click()
     await expect(post).toHaveCount(0)
     expect(fake.records.at(-1)).toMatchObject({ repo: WORK.did, record: { text: 'from work' } })
+  })
+
+  test('a post by one account can be deleted from the other account’s column', async ({ context, page }) => {
+    const { fake, mine, work } = await openBoth(context, page)
+    const announcement = makePost({ ...WORK }, 'work announcement')
+    fake.timelines.set(ME.did, [announcement])
+    fake.timelines.set(WORK.did, [announcement])
+    await mine.getByTitle('Refresh now').click()
+    await work.getByTitle('Refresh now').click()
+    await expect(work.getByText('work announcement')).toBeVisible()
+
+    const post = mine.locator('.post', { hasText: 'work announcement' })
+    await post.getByTitle('More options').click()
+    await post.getByRole('menuitem', { name: 'Delete post' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Delete this post?' })
+    await expect(dialog).toContainText(`@${WORK.handle}`)
+    await dialog.getByRole('button', { name: 'Delete' }).click()
+
+    // The fake refuses a deletion by any account but the post's own.
+    await expect(dialog).toHaveCount(0)
+    expect(fake.deletedRecords).toEqual([announcement.uri])
+    await expect(mine.getByText('work announcement')).toHaveCount(0)
+    await expect(work.getByText('work announcement')).toHaveCount(0)
   })
 
   test('adding a list offers the lists of the account the column is for', async ({ context, page }) => {
