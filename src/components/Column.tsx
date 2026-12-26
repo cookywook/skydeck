@@ -122,7 +122,7 @@ export function SignedOutColumn({
 function ColumnView({ config, onAccount, onMove, onRemove }: Props) {
   const app = useApp()
   const { session } = app
-  const { items: loaded, fresh, poll, loadMore, loadingMore, hasMore, refresh, fillGap } = useColumn(
+  const { items: fetched, fresh, poll, loadMore, loadingMore, hasMore, refresh, fillGap } = useColumn(
     session,
     config,
     app.signedIn.length > 1 ? session.handle : undefined,
@@ -141,6 +141,11 @@ function ColumnView({ config, onAccount, onMove, onRemove }: Props) {
     [app],
   )
   const view = trail[trail.length - 1]
+  // Left out here rather than in the card, so a column whose only post was deleted says it is empty.
+  const loaded = useMemo(
+    () => (app.deleted.size ? fetched.filter((i) => i.kind !== 'post' || !app.deleted.has(i.post.uri)) : fetched),
+    [fetched, app.deleted],
+  )
   const items = useMemo(
     () => (filtersLanguages(config) ? filterLanguages(loaded, app.languages) : loaded),
     [loaded, config, app.languages],

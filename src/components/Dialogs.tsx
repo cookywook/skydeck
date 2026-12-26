@@ -903,6 +903,47 @@ export function BlockDialog({ author, onClose }: { author: AppBskyActorDefs.Prof
   )
 }
 
+/**
+ * Asks before deleting, since Bluesky has no way to bring a post back. `owner` is the account that
+ * wrote it, which need not be the one whose column it is in. The post stays on screen until
+ * Bluesky has confirmed, so it never looks deleted when it is still public.
+ */
+export function DeletePostDialog({ post, owner, onClose }: { post: AppBskyFeedDefs.PostView; owner: Account; onClose(): void }) {
+  const { postDeleted } = useApp()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const remove = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      await owner.session.ensure()
+      await owner.session.agent.deletePost(post.uri)
+      onClose()
+      postDeleted(post.uri)
+    } catch (err) {
+      setError(errorText(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title="Delete this post?" onClose={onClose}>
+      <PostPreview post={post} />
+      <p>It will be deleted from @{owner.session.handle} on Bluesky. This cannot be undone.</p>
+      {error && <p className="error">{error}</p>}
+      <div className="buttons">
+        <button type="button" onClick={onClose}>
+          Cancel
+        </button>
+        <button type="button" className="danger" disabled={busy} onClick={remove}>
+          {busy ? 'Deleting…' : 'Delete'}
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
 /** Reports a post to Bluesky's moderation team. */
 export function ReportDialog({ post, onClose }: { post: AppBskyFeedDefs.PostView; onClose(): void }) {
   const { session } = useApp()

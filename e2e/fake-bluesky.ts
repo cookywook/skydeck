@@ -90,6 +90,10 @@ export class FakeBluesky {
   calls: string[] = []
   /** The records the page created, as it sent them. */
   records: { repo: string; collection: string; record: Record<string, any> }[] = []
+  /** The records the page deleted, by at:// URI. Timelines still show a deleted post, as Bluesky's can for a while. */
+  deletedRecords: string[] = []
+  /** Methods that are answered with an error. */
+  failing = new Set<string>()
   /** The reports the page sent, with the service each was addressed to. */
   reports: { body: Record<string, any>; proxy?: string }[] = []
 
@@ -223,6 +227,8 @@ export class FakeBluesky {
     if (!me) return fail('ExpiredToken')
     if (method === 'com.atproto.server.getSession') return json({ ...me, active: true, emailConfirmed: true })
 
+    if (this.failing.has(method)) return fail('InternalServerError', 500)
+
     const q = url.searchParams
     switch (method) {
       case 'app.bsky.feed.getTimeline':
@@ -298,8 +304,13 @@ export class FakeBluesky {
       case 'com.atproto.server.getServiceAuth':
         if (q.get('lxm') === 'com.atproto.repo.uploadBlob') this.videoOwners.push(me.did)
         return json({ token: `pass ${q.get('aud')} ${q.get('lxm')}` })
-      case 'com.atproto.repo.deleteRecord':
+      case 'com.atproto.repo.deleteRecord': {
+        const { repo, collection, rkey } = route.request().postDataJSON() as { repo: string; collection: string; rkey: string }
+        // An account can only delete its own records.
+        if (repo !== me.did) return fail('InvalidRequest')
+        this.deletedRecords.push(`at://${repo}/${collection}/${rkey}`)
         return json({})
+      }
       case 'com.atproto.moderation.createReport': {
         const body = route.request().postDataJSON() as Record<string, any>
         this.reports.push({ body, proxy: route.request().headers()['atproto-proxy'] })

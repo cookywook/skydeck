@@ -34,7 +34,8 @@ Sign in separately on each device. Each one then holds its own login, so they ca
 - **Copy to another device** exports and imports your columns, languages and spoiler shields as a JSON file.
 - Like, repost and reply from any post.
 - Click a post to read the whole conversation. Long branches fold, and **Show more** opens them.
-- **⋯** on a post mutes or blocks its author, or reports the post to Bluesky's moderators.
+- **⋯** on one of your own posts deletes it, after asking. This works from any column, for every account you are signed in to.
+- **⋯** on anyone else's post mutes or blocks its author, or reports the post to Bluesky's moderators.
 - Mute or block from someone's profile. Your moderation settings from Bluesky (content labels,
   labelers you subscribe to, muted words and hidden posts) apply here too: what Bluesky would hide
   is left out of columns, and folded with the reason in a thread or profile you opened.

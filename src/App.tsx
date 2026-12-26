@@ -59,6 +59,8 @@ export function App({ accounts }: { accounts: Accounts }) {
   // Each account has its own moderation settings, mutes and blocks, kept here by DID.
   const [moderation, setModeration] = useState<ReadonlyMap<string, ModerationOpts>>(() => new Map())
   const [overrides, setOverrides] = useState<ReadonlyMap<string, AccountOverrides>>(() => new Map())
+  // Not kept per account: a deleted post is gone from every column.
+  const [deleted, setDeleted] = useState<ReadonlySet<string>>(() => new Set())
   /** Signing in to one more account; the handle is filled in when it is known. */
   const [addingAccount, setAddingAccount] = useState<{ handle: string } | null>(null)
   /** Accounts whose sign-in prompt was put off. A banner stays for them. */
@@ -120,12 +122,14 @@ export function App({ accounts }: { accounts: Accounts }) {
                 const mine = old.get(me)
                 return new Map(old).set(me, new Map(mine).set(did, { ...mine?.get(did), ...change }))
               }),
+            deleted,
+            postDeleted: (uri) => setDeleted((old) => new Set(old).add(uri)),
             languages,
             spoilers: shields,
           },
         ]),
       ),
-    [signedIn, moderation, overrides, languages, shields],
+    [signedIn, moderation, overrides, deleted, languages, shields],
   )
 
   const [main] = signedIn
