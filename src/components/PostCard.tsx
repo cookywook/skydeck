@@ -581,8 +581,11 @@ interface NotifCardProps {
 }
 
 export const NotifCard = memo(function NotifCard({ item, fresh }: NotifCardProps) {
+  const { spoilers } = useApp()
   const [first, ...rest] = item.authors
   const subject = item.subject?.record as PostRecord | undefined
+  // The post may be one of someone else's that you reposted. The text goes, but the row still opens it.
+  const spoiler = useMemo(() => item.subject && spoilerTopic(item.subject, spoilers), [item.subject, spoilers])
   const open = useOpenThread(item.subject?.uri)
   return (
     <article className={`post notif${item.subject ? ' clickable' : ''}${fresh ? ' fresh' : ''}`} onClick={open}>
@@ -611,7 +614,7 @@ export const NotifCard = memo(function NotifCard({ item, fresh }: NotifCardProps
           ⟳ Your repost of <Who author={item.subject.author}>{displayName(item.subject.author)}</Who>
         </div>
       )}
-      {subject?.text && <div className="body muted">{subject.text}</div>}
+      {subject?.text && <div className="body muted">{spoiler ? `Possible spoiler: ${spoiler}` : subject.text}</div>}
     </article>
   )
 })
