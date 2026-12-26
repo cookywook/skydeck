@@ -52,6 +52,8 @@ export interface VideoProgress {
   stage: 'uploading' | 'processing'
   /** From 0 to 1, or undefined while there is nothing to measure. */
   done?: number
+  /** What Bluesky is doing with the video, while it is processing. */
+  step?: string
 }
 
 type NamedFile = Pick<File, 'name' | 'type' | 'size'>
@@ -152,6 +154,28 @@ export function jobErrorText(job: Pick<AppBskyVideoDefs.JobStatus, 'error' | 'fa
       return 'Your account’s server does not take videos this large. Try a shorter one.'
     default:
       return 'Bluesky could not process that video.'
+  }
+}
+
+/**
+ * Where Bluesky has got to. Its percentage starts again at each step and can sit at 0 for a long while,
+ * which looks stuck, so it is shown only for the conversion, and only once that is moving.
+ */
+export function jobStep({ state, progress }: Pick<AppBskyVideoDefs.JobStatus, 'state' | 'progress'>): { step: string; done?: number } {
+  switch (state) {
+    case 'JOB_STATE_CREATED':
+      return { step: 'Waiting for Bluesky to start on the video…' }
+    case 'JOB_STATE_ENCODING':
+      return { step: 'Bluesky is converting the video…', ...(progress && { done: progress / 100 }) }
+    case 'JOB_STATE_ENCODED':
+    case 'JOB_STATE_SCANNING':
+    case 'JOB_STATE_SCANNED':
+      return { step: 'Bluesky is checking the video…' }
+    case 'JOB_STATE_UPLOADING':
+    case 'JOB_STATE_UPLOADED':
+      return { step: 'Bluesky is saving the video to your account…' }
+    default:
+      return { step: 'Bluesky is processing the video…' }
   }
 }
 
@@ -395,7 +419,7 @@ export async function uploadVideo(
       if (job.blob) return job.blob
       if (job.state === 'JOB_STATE_FAILED') throw new VideoError(jobErrorText(job))
       if (job.state === 'JOB_STATE_COMPLETED') throw new VideoError(jobErrorText({}))
-      onProgress?.({ stage: 'processing', done: job.progress === undefined ? undefined : job.progress / 100 })
+      onProgress?.({ stage: 'processing', ...jobStep(job) })
       await wait(POLL_MS, signal)
       try {
         job = (await video.getJobStatus({ jobId: job.jobId }, { signal })).data.jobStatus

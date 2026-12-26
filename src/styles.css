@@ -972,17 +972,17 @@ button.who.inline .avatar {
   max-height: calc(8lh + 10px);
 }
 
-.attachment.video .thumb {
+.attachment.video-draft .thumb {
   aspect-ratio: 16 / 9;
 }
 
-.attachment.video video {
+.attachment.video-draft video {
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
 
-.attachment.video p {
+.attachment.video-draft p {
   margin: 0;
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { XRPCError } from '@atproto/api'
-import { isVideo, jobErrorText, uploadVideo, videoErrorText, videoProblem, videoType, type SendPart, type VideoAgent, type VideoProgress } from './video'
+import { isVideo, jobErrorText, jobStep, uploadVideo, videoErrorText, videoProblem, videoType, type SendPart, type VideoAgent, type VideoProgress } from './video'
 
 const CID = 'bafyreid6azttravsadj3meakoxrx33n54xapexwvhuwfdhl5caunblrk4u'
 const BLOB = { $type: 'blob', ref: { $link: CID }, mimeType: 'video/mp4', size: 9 }
@@ -36,6 +36,15 @@ describe('videoProblem', () => {
   it('lets the rest through, including a video whose length could not be read', () => {
     expect(videoProblem({ ...clip, size: 300_000_000 }, { duration: 600.4 })).toBeUndefined()
     expect(videoProblem(clip)).toBeUndefined()
+  })
+})
+
+describe('jobStep', () => {
+  it('shows a percentage only while the conversion is moving, so a wait never reads as stuck at 0%', () => {
+    expect(jobStep({ state: 'JOB_STATE_CREATED', progress: 0 }).done).toBeUndefined()
+    expect(jobStep({ state: 'JOB_STATE_ENCODING', progress: 0 }).done).toBeUndefined()
+    expect(jobStep({ state: 'JOB_STATE_ENCODING', progress: 40 }).done).toBe(0.4)
+    expect(jobStep({ state: 'JOB_STATE_SCANNING', progress: 100 }).done).toBeUndefined()
   })
 })
 
@@ -120,7 +129,7 @@ describe('uploadVideo', () => {
     // The file's own name stays private.
     expect(t.started[0]).toEqual({ sizeBytes: 10, mimeType: 'video/quicktime', name: 'video.mov', durationMs: 1500, width: 64, height: 36 })
     expect(t.progress).toContainEqual({ stage: 'uploading', done: 1 })
-    expect(t.progress).toContainEqual({ stage: 'processing', done: 0.4 })
+    expect(t.progress).toContainEqual({ stage: 'processing', step: 'Bluesky is converting the video…', done: 0.4 })
     expect(t.calls).not.toContain('abortUpload')
   })
 

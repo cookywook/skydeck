@@ -806,7 +806,7 @@ test.describe('writing posts', () => {
   test('posts a video once Bluesky has processed it', async ({ context, page }) => {
     const fake = new FakeBluesky()
     const finished = fake.videoJob
-    fake.videoJob = () => ({ state: 'JOB_STATE_ENCODING', progress: 40 })
+    fake.videoJob = () => ({ state: 'JOB_STATE_ENCODING', progress: 0 })
     await start(context, fake)
     await open(page)
 
@@ -817,7 +817,9 @@ test.describe('writing posts', () => {
     await composer.getByLabel('Alt text').fill('A blue square turning purple')
 
     // Posting now would leave the video out, so the button waits.
-    await expect(composer.getByText('Bluesky is processing the video… 40%')).toBeVisible()
+    await expect(composer.getByText('Bluesky is converting the video…', { exact: true })).toBeVisible()
+    fake.videoJob = () => ({ state: 'JOB_STATE_ENCODING', progress: 40 })
+    await expect(composer.getByText('Bluesky is converting the video… 40%')).toBeVisible()
     const post = composer.getByRole('button', { name: 'Post', exact: true })
     await expect(post).toBeDisabled()
 

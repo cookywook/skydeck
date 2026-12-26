@@ -78,7 +78,7 @@ function statusText({ blob, progress }: VideoDraft): string {
   if (blob) return 'Ready to post'
   if (!progress) return 'Checking the video…'
   const percent = progress.done === undefined ? '' : ` ${Math.floor(progress.done * 100)}%`
-  return progress.stage === 'uploading' ? `Uploading…${percent}` : `Bluesky is processing the video…${percent}`
+  return progress.stage === 'uploading' ? `Uploading…${percent}` : `${progress.step ?? 'Bluesky is processing the video…'}${percent}`
 }
 
 interface Props {
@@ -92,7 +92,7 @@ interface Props {
 
 export function VideoAttachment({ video, maxAlt, disabled, onAlt, onRemove, onRetry }: Props) {
   return (
-    <div className="attachment video">
+    <div className="attachment video-draft">
       <div className="thumb">
         <video src={video.url} controls muted playsInline preload="metadata" aria-label="Preview of your video" />
         <button type="button" title="Remove video" onClick={onRemove} disabled={disabled}>
