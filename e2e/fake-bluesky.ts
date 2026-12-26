@@ -72,6 +72,8 @@ export class FakeBluesky {
   feeds = new Map<string, Post[]>()
   /** Lists by at:// URI, with the posts their members made. */
   lists = new Map<string, { name: string; purpose: 'curatelist' | 'modlist'; posts: Post[] }>()
+  /** Who liked which post, newest first. */
+  likes: { by: Author; post: Post }[] = []
   /** What every search finds. */
   searchResults: Post[] = []
   /** When set, every request fails as if the network were down. */
@@ -86,6 +88,14 @@ export class FakeBluesky {
   records: { collection: string; record: Record<string, any> }[] = []
   /** The reports the page sent, with the service each was addressed to. */
   reports: { body: Record<string, any>; proxy?: string }[] = []
+
+  /** The parts of videos the page uploaded, by number. */
+  videoParts = new Map<number, number>()
+  /** What the video service says when asked about a video it is processing. Replaced to hold or fail one. */
+  videoJob: () => Record<string, unknown> = () => ({
+    state: 'JOB_STATE_COMPLETED',
+    blob: { $type: 'blob', ref: { $link: CID }, mimeType: 'video/mp4', size: 1000 },
+  })
 
   /** Issues a login and returns the session as skydeck stores it. */
   issueSession() {
@@ -114,6 +124,51 @@ export class FakeBluesky {
 
   async install(context: BrowserContext) {
     await context.route('https://bsky.social/xrpc/**', (route) => this.handle(route))
+    await context.route('https://video.bsky.app/xrpc/**', (route) => this.handleVideo(route))
+  }
+
+  /** The video service: a separate host, which takes only the passes the account's server issues. */
+  private async handleVideo(route: Route) {
+    const request = route.request()
+    const url = new URL(request.url())
+    const method = url.pathname.replace('/xrpc/app.bsky.video.', '')
+    const headers = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET, POST',
+      'access-control-allow-headers': 'authorization, content-type',
+    }
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
+    this.calls.push(`app.bsky.video.${method}`)
+    const json = (body: unknown, status = 200) =>
+      route.fulfill({ status, headers, contentType: 'application/json', body: JSON.stringify(body) })
+    const pass = method === 'getUploadLimits' ? 'pass did:web:video.bsky.app app.bsky.video.getUploadLimits' : 'pass did:web:bsky.social com.atproto.repo.uploadBlob'
+    if (method !== 'getJobStatus' && request.headers()['authorization'] !== `Bearer ${pass}`) {
+      return json({ error: 'invalid_token', message: 'invalid_token' }, 401)
+    }
+    const job = (status: object) => ({ jobStatus: { jobId: 'job', did: ME.did, ...status } })
+    switch (method) {
+      case 'getUploadLimits':
+        return json({ canUpload: true, remainingDailyVideos: 25, remainingDailyBytes: 10_000_000_000 })
+      case 'startUpload': {
+        const { sizeBytes } = request.postDataJSON() as { sizeBytes: number }
+        const partSizeBytes = Math.ceil(sizeBytes / 2)
+        return json({ jobId: 'upload', partSizeBytes, partCount: 2, expiresAt: at(-60) })
+      }
+      case 'uploadPart': {
+        const partNumber = Number(url.searchParams.get('partNumber'))
+        const sizeBytes = request.postDataBuffer()?.length ?? 0
+        this.videoParts.set(partNumber, sizeBytes)
+        return json({ partNumber, sizeBytes })
+      }
+      case 'finishUpload':
+        return json({ completedJobId: 'job', ...job({ state: 'JOB_STATE_CREATED' }) })
+      case 'getJobStatus':
+        return json(job(this.videoJob()))
+      case 'abortUpload':
+        return json({ state: 'aborted' })
+      default:
+        return json({ error: 'MethodNotImplemented' }, 501)
+    }
   }
 
   private async handle(route: Route) {
@@ -173,9 +228,20 @@ export class FakeBluesky {
       case 'app.bsky.feed.searchPosts':
         return json({ posts: this.searchResults })
       case 'app.bsky.notification.listNotifications':
-        return json({ notifications: [] })
+        return json({
+          notifications: this.likes.map(({ by, post }, i) => ({
+            uri: `at://${by.did}/app.bsky.feed.like/like${i}`,
+            cid: CID,
+            author: by,
+            reason: 'like',
+            reasonSubject: post.uri,
+            record: { $type: 'app.bsky.feed.like', subject: { uri: post.uri, cid: post.cid }, createdAt: at(1) },
+            isRead: false,
+            indexedAt: at(1),
+          })),
+        })
       case 'app.bsky.feed.getPosts':
-        return json({ posts: [] })
+        return json({ posts: this.likes.map((l) => l.post).filter((p) => q.getAll('uris').includes(p.uri)) })
       case 'app.bsky.actor.getPreferences':
         return json({ preferences: [] })
       case 'app.bsky.labeler.getServices':
@@ -213,6 +279,8 @@ export class FakeBluesky {
         const mimeType = route.request().headers()['content-type']
         return json({ blob: { $type: 'blob', ref: { $link: CID }, mimeType, size: body?.length ?? 0 } })
       }
+      case 'com.atproto.server.getServiceAuth':
+        return json({ token: `pass ${q.get('aud')} ${q.get('lxm')}` })
       case 'com.atproto.repo.deleteRecord':
         return json({})
       case 'com.atproto.moderation.createReport': {
