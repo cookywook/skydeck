@@ -9,7 +9,8 @@ export interface AgentLike {
   logout?(): Promise<unknown>
 }
 
-const SESSION_KEY = 'skydeck.session'
+/** Where the first account's login is stored. Further accounts add their DID to it (see accounts.ts). */
+export const SESSION_KEY = 'skydeck.session'
 
 /**
  * How long a window whose renewal was rejected waits for a newer login to appear
@@ -21,11 +22,16 @@ const RECOVER_POLL_MS = 100
 const HANDLE_KEY = 'skydeck.handle'
 
 export class SessionStore {
-  constructor(private storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>) {}
+  constructor(
+    private storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+    private key = SESSION_KEY,
+    /** The handle this account was last known by. */
+    private knownHandle?: string,
+  ) {}
 
   load(): AtpSessionData | null {
     try {
-      const raw = this.storage.getItem(SESSION_KEY)
+      const raw = this.storage.getItem(this.key)
       return raw ? (JSON.parse(raw) as AtpSessionData) : null
     } catch {
       return null
@@ -33,21 +39,21 @@ export class SessionStore {
   }
 
   save(session: AtpSessionData) {
-    this.storage.setItem(SESSION_KEY, JSON.stringify(session))
+    this.storage.setItem(this.key, JSON.stringify(session))
     this.storage.setItem(HANDLE_KEY, session.handle)
   }
 
   clear() {
-    this.storage.removeItem(SESSION_KEY)
+    this.storage.removeItem(this.key)
   }
 
   lastHandle(): string {
-    return this.storage.getItem(HANDLE_KEY) ?? ''
+    return this.knownHandle ?? this.storage.getItem(HANDLE_KEY) ?? ''
   }
 }
 
 /**
- * Owns the Bluesky login for this browser profile.
+ * Owns one account's Bluesky login for this browser profile.
  *
  * Refresh tokens are single-use, so a copy of the app that was asleep or in
  * another window can wake up holding one that has already been spent. When a
@@ -121,6 +127,8 @@ export class SessionManager<A extends AgentLike> {
   /** Call before a request: retries the login if we are offline, throws if signed out. */
   async ensure(): Promise<void> {
     if (this.status === 'ok') return
+    // With several accounts the deck opens as soon as one is ready, so another's columns can ask early.
+    if (this.status === 'loading' && this.resuming) await this.resuming
     if (this.status === 'offline') {
       const saved = this.store.load()
       if (saved) await this.resume(saved)
@@ -265,4 +273,9 @@ export function statusMessage(status: SessionStatus): string {
     case 'ok':
       return ''
   }
+}
+
+/** An account in the deck whose login is gone, so nothing of its will update until someone signs in. */
+export function needsSignIn(account: { session: { status: SessionStatus } }): boolean {
+  return account.session.status === 'expired' || account.session.status === 'signed-out'
 }

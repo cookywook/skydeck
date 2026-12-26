@@ -13,18 +13,26 @@ import {
   keepFresh,
   type Entry,
 } from './lib/columns'
+import type { Account as AccountOf, Accounts as AccountsOf } from './lib/accounts'
 import { showAlert } from './lib/alerts'
 import { playChime } from './lib/chime'
 import { Poller, watchWake, type PollState } from './lib/poller'
 import type { AccountOverrides } from './lib/moderation'
 import type { SpoilerShield } from './lib/spoilers'
-import { statusMessage, type SessionManager, type SessionStatus } from './lib/session'
+import { statusMessage, type SessionManager } from './lib/session'
 import type { MediaView } from './components/Lightbox'
 
 export type Session = SessionManager<AtpAgent>
 
+export type Account = AccountOf<AtpAgent>
+export type Accounts = AccountsOf<AtpAgent>
+
 export interface AppContext {
+  /** The account in use here: inside a column, that column's; elsewhere, the main one. */
   session: Session
+  accountDid: string
+  /** Every account in the deck, the main one first. */
+  signedIn: readonly Account[]
   compose(replyTo?: AppBskyFeedDefs.PostView): void
   quote(post: AppBskyFeedDefs.PostView): void
   openThread(uri: string): void
@@ -50,11 +58,10 @@ export function useApp(): AppContext {
   return ctx
 }
 
-export function useSessionStatus(session: Session): SessionStatus {
-  return useSyncExternalStore(
-    (fn) => session.subscribe(fn),
-    () => session.status,
-  )
+/** The accounts in the deck, re-rendering when one is added or removed or its status changes. */
+export function useAccounts(accounts: Accounts): readonly Account[] {
+  useSyncExternalStore(accounts.subscribe, () => accounts.version)
+  return accounts.list
 }
 
 const TICK_MS = 5_000
@@ -89,13 +96,17 @@ export function useNow(): number {
   return useSyncExternalStore(subscribeTick, () => tickNow)
 }
 
-export function useColumn(session: Session, config: ColumnConfig) {
+/** `alertAs` names the account in desktop alerts, when there is more than one. */
+export function useColumn(session: Session, config: ColumnConfig, alertAs?: string) {
   const [items, setItems] = useState<Entry[]>([])
   const [poll, setPoll] = useState<PollState>({ loading: true })
   const [loadingMore, setLoadingMore] = useState(false)
   const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set())
   const poller = useRef<Poller | null>(null)
-  const source = JSON.stringify(config)
+  // Naming the account does not change what is fetched; `session` already says whose it is.
+  const source = JSON.stringify({ ...config, account: undefined })
+  const alertName = useRef(alertAs)
+  alertName.current = alertAs
 
   useEffect(() => {
     let live = true
@@ -121,7 +132,7 @@ export function useColumn(session: Session, config: ColumnConfig) {
         setFresh((old) => new Set([...old, ...added]))
         playChime()
         const ids = new Set(added)
-        showAlert(page.items.filter((i) => ids.has(itemId(i))))
+        showAlert(page.items.filter((i) => ids.has(itemId(i))), alertName.current)
       }
       // A feed ranks its posts however it likes, so a page of unfamiliar posts is not a gap there.
       setItems((old) => mergePage(page, old, { newestFirst: config.kind !== 'feed' }))
@@ -131,7 +142,8 @@ export function useColumn(session: Session, config: ColumnConfig) {
     poller.current = p
     const offWake = watchWake(() => p.poke())
     const offSession = session.subscribe(() => {
-      if (session.status === 'ok') p.poke()
+      // A lapsed login is asked about too, so the column says that rather than showing Bluesky's raw error.
+      if (session.status === 'ok' || session.status === 'expired') p.poke()
     })
     return () => {
       live = false

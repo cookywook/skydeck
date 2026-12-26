@@ -1,5 +1,6 @@
 import { Component, useMemo, useState, type ReactNode } from 'react'
 import { Ctx, useApp, useColumn, useNow } from '../hooks'
+import type { AccountRef } from '../lib/accounts'
 import { itemId, type ColumnConfig } from '../lib/columns'
 import { filterLanguages, filtersLanguages } from '../lib/languages'
 import { NotifCard, PostCard } from './PostCard'
@@ -11,6 +12,8 @@ type View = { kind: 'thread'; uri: string } | { kind: 'profile'; actor: string }
 
 interface Props {
   config: ColumnConfig
+  /** Moves the column to another account. */
+  onAccount(did: string): void
   onMove(delta: -1 | 1): void
   onRemove(): void
 }
@@ -65,10 +68,65 @@ export function Column(props: Props) {
   )
 }
 
-function ColumnView({ config, onMove, onRemove }: Props) {
+/** Whose column this is, and a way to change it. Left out while there is only one account. */
+function ColumnAccount({ value, handle, onChange }: { value: string; handle?: string; onChange(did: string): void }) {
+  const { signedIn } = useApp()
+  const known = signedIn.some((a) => a.did === value)
+  if (signedIn.length < 2 && known) return null
+  return (
+    <select className="column-account" aria-label="Account" title="Account" value={value} onChange={(e) => onChange(e.target.value)}>
+      {!known && <option value={value}>@{handle}</option>}
+      {signedIn.map((a) => (
+        <option key={a.did} value={a.did}>
+          @{a.session.handle}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+/** Stands in for a column whose account is not signed in here, rather than showing another account's posts. */
+export function SignedOutColumn({
+  config,
+  account,
+  onAccount,
+  onSignIn,
+  onRemove,
+}: Pick<Props, 'config' | 'onAccount' | 'onRemove'> & { account: AccountRef; onSignIn(): void }) {
+  return (
+    <section className="column">
+      <header>
+        <div className="title">
+          <h2>{config.title}</h2>
+        </div>
+        <div className="column-status">
+          <div className="health error" role="status">
+            Not signed in
+          </div>
+          <ColumnAccount value={account.did} handle={account.handle} onChange={onAccount} />
+        </div>
+      </header>
+      <div className="gap">
+        <span className="muted">This column belongs to @{account.handle}, which is not signed in here.</span>
+        <button type="button" onClick={onSignIn}>
+          Sign in
+        </button>
+        <button type="button" onClick={onRemove}>
+          Remove column
+        </button>
+      </div>
+    </section>
+  )
+}
+
+function ColumnView({ config, onAccount, onMove, onRemove }: Props) {
   const app = useApp()
   const { session } = app
-  const { items: loaded, fresh, poll, loadMore, loadingMore, hasMore, refresh, fillGap } = useColumn(session, config)
+  const { items: loaded, fresh, poll, loadMore, loadingMore, hasMore, refresh, fillGap } = useColumn(
+    session,
+    config,
+    app.signedIn.length > 1 ? session.handle : undefined,
+  )
   const now = useNow()
 
   // A clicked post or name opens a thread or profile inside this column. The
@@ -105,7 +163,7 @@ function ColumnView({ config, onMove, onRemove }: Props) {
       <header
         title="Back to top"
         onClick={(e) => {
-          if ((e.target as Element).closest('button')) return
+          if ((e.target as Element).closest('button, select')) return
           const views = e.currentTarget.parentElement?.querySelectorAll('.body-area .scroll')
           views?.[views.length - 1]?.scrollTo({ top: 0, behavior: 'smooth' })
         }}
@@ -127,9 +185,12 @@ function ColumnView({ config, onMove, onRemove }: Props) {
             </button>
           </span>
         </div>
-        <div className={poll.error ? 'health error' : 'health muted'}>
-          <span role="status">{poll.error}</span>
-          {poll.error && age ? ` · last ${age}` : age}
+        <div className="column-status">
+          <div className={poll.error ? 'health error' : 'health muted'}>
+            <span role="status">{poll.error}</span>
+            {poll.error && age ? ` · last ${age}` : age}
+          </div>
+          <ColumnAccount value={app.accountDid} onChange={onAccount} />
         </div>
       </header>
       <Ctx.Provider value={ctx}>

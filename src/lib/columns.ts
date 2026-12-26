@@ -1,4 +1,5 @@
 import { AppBskyFeedDefs, type AppBskyNotificationListNotifications, type AtpAgent } from '@atproto/api'
+import type { AccountRef } from './accounts'
 
 type PostView = AppBskyFeedDefs.PostView
 type Notification = AppBskyNotificationListNotifications.Notification
@@ -10,11 +11,15 @@ export interface Author {
   avatar?: string
 }
 
-export type ColumnConfig =
+export type ColumnConfig = {
+  /** Whose column it is. Left out while only one account is signed in (see assignColumns). */
+  account?: AccountRef
+} & (
   | { id: string; kind: 'home'; title: string }
   | { id: string; kind: 'notifications'; title: string }
   | { id: string; kind: 'feed'; title: string; feed: string }
   | { id: string; kind: 'search'; title: string; query: string }
+)
 
 export type Item =
   | { kind: 'post'; key: string; post: PostView; repostBy?: Author; replyTo?: Author; label?: string }

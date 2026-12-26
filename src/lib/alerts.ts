@@ -87,14 +87,21 @@ export function setAlertSpoilers(shields: readonly SpoilerShield[]) {
   alertSpoilers = shields
 }
 
-/** Shows a desktop alert for new notifications, unless the person is already looking at the app. */
-export function showAlert(items: Item[]) {
+/**
+ * Shows a desktop alert for new notifications, unless the person is already looking at the app.
+ * `account` names whose they are, when more than one account is signed in.
+ */
+export function showAlert(items: Item[], account?: string) {
   if (!items.length || !alertsEnabled()) return
   if (document.visibilityState === 'visible' && document.hasFocus()) return
   const { title, body } = summarise(items, alertSpoilers)
   try {
-    // One tag, so a newer alert replaces the last instead of piling up.
-    const n = new Notification(title, { body, tag: 'skydeck', icon: `${import.meta.env.BASE_URL}icon-192.png` })
+    // One tag for each account, so a newer alert replaces its last instead of piling up.
+    const n = new Notification(account ? `@${account}: ${title}` : title, {
+      body,
+      tag: account ? `skydeck-${account}` : 'skydeck',
+      icon: `${import.meta.env.BASE_URL}icon-192.png`,
+    })
     n.onclick = () => {
       window.focus()
       n.close()

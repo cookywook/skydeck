@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
-import { FakeBluesky, ME, makePost, person, type Post } from './fake-bluesky'
+import { FakeBluesky, ME, WORK, makePost, person, type Post } from './fake-bluesky'
 
 const alice = person('alice')
 const bob = person('bob')
@@ -408,6 +408,7 @@ test.describe('blocking and reporting from a post', () => {
     await expect(column.getByText('bob is rude')).toHaveCount(0)
     await expect(column.getByText('alice stays')).toBeVisible()
     expect(fake.records).toContainEqual({
+      repo: ME.did,
       collection: 'app.bsky.graph.block',
       record: expect.objectContaining({ subject: bob.did }),
     })
@@ -547,3 +548,136 @@ test.describe('writing posts', () => {
 /** A 4×4 red PNG, base64-encoded. */
 const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGP4z8AARwzEcQCukw/x0F8jngAAAABJRU5ErkJggg=='
+
+test.describe('several accounts', () => {
+  const signIn = async (page: Page, dialog: string, handle: string) => {
+    const login = page.getByRole('dialog', { name: dialog })
+    await login.getByLabel('Handle').fill(handle)
+    await login.getByLabel('App password').fill('abcd-efgh-ijkl-mnop')
+    await login.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(login).toHaveCount(0)
+  }
+
+  /** A deck signed in to both accounts, with a Home column for each. */
+  async function openBoth(context: BrowserContext, page: Page) {
+    const fake = new FakeBluesky()
+    fake.timelines.set(ME.did, [makePost(alice, 'seen by me')])
+    fake.timelines.set(WORK.did, [makePost(bob, 'seen by work')])
+    // Starts as a deck from before there could be several: one stored login, and columns that name no account.
+    await start(context, fake)
+    await open(page)
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await page.getByRole('button', { name: 'Add another account…' }).click()
+    await signIn(page, 'Sign in to Bluesky', WORK.handle)
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Done' }).click()
+
+    await page.getByRole('button', { name: 'Add column' }).click()
+    const adding = page.getByRole('dialog', { name: 'Add column' })
+    await adding.getByLabel('Type').selectOption('home')
+    await adding.getByLabel('Account').selectOption(`@${WORK.handle}`)
+    await adding.getByRole('button', { name: 'Add', exact: true }).click()
+    const mine = page.locator('section.column').nth(0)
+    const work = page.locator('section.column').nth(1)
+    await expect(mine.getByText('seen by me')).toBeVisible()
+    await expect(work.getByText('seen by work')).toBeVisible()
+    return { fake, mine, work }
+  }
+
+  test('each column shows and acts as its own account, and still does after a reload', async ({ context, page }) => {
+    const { fake, mine, work } = await openBoth(context, page)
+    await page.reload()
+    await expect(mine.getByText('seen by me')).toBeVisible()
+    await expect(work.getByText('seen by work')).toBeVisible()
+    await expect(mine.getByText('seen by work')).toHaveCount(0)
+
+    await work.getByTitle('Like', { exact: true }).click()
+    await expect.poll(() => fake.records.map((r) => [r.collection, r.repo])).toEqual([['app.bsky.feed.like', WORK.did]])
+
+    // A reply starts from the column's account; a new post from the main one, and can be switched.
+    await work.getByTitle('Reply').click()
+    const reply = page.getByRole('dialog', { name: 'Reply' })
+    await expect(reply.getByLabel('Reply as')).toHaveValue(WORK.did)
+    await reply.getByRole('button', { name: 'Cancel' }).click()
+    await page.getByRole('button', { name: 'New post' }).click()
+    const post = page.getByRole('dialog', { name: 'New post' })
+    await expect(post.getByLabel('Post as')).toHaveValue(ME.did)
+    await post.getByLabel('Post as').selectOption(`@${WORK.handle}`)
+    await post.getByPlaceholder("What's up?").fill('from work')
+    await post.getByRole('button', { name: 'Post', exact: true }).click()
+    await expect(post).toHaveCount(0)
+    expect(fake.records.at(-1)).toMatchObject({ repo: WORK.did, record: { text: 'from work' } })
+  })
+
+  test('one login lapsing asks for that account and leaves the other updating', async ({ context, page }) => {
+    const { fake, mine, work } = await openBoth(context, page)
+    fake.revoke(WORK)
+    await work.getByTitle('Refresh now').click()
+    await expect(signInPrompt(page)).toContainText(`@${WORK.handle}`)
+
+    // Putting it off leaves a banner, and the column says so itself.
+    await signInPrompt(page).getByRole('button', { name: 'Not now' }).click()
+    await expect(page.locator('main > .banner')).toContainText(`@${WORK.handle} needs signing in again`)
+    await expect(work.locator('.health.error')).toContainText('expired')
+    fake.timelines.set(ME.did, [makePost(bob, 'still going')])
+    await mine.getByTitle('Refresh now').click()
+    await expect(mine.getByText('still going')).toBeVisible()
+
+    // It is still remembered after a reload, rather than its column changing account.
+    await page.reload()
+    await expect(mine.getByText('still going')).toBeVisible()
+    fake.timelines.set(WORK.did, [makePost(alice, 'work is back')])
+    await signIn(page, 'Sign in again', WORK.handle)
+    await expect(work.getByText('work is back')).toBeVisible()
+    await expect(page.locator('main > .banner')).toHaveCount(0)
+
+    // A second lapse asks again, although the first was put off.
+    fake.revoke(WORK)
+    await work.getByTitle('Refresh now').click()
+    await expect(signInPrompt(page)).toBeVisible()
+  })
+
+  test('signing out of the main account leaves its columns saying so', async ({ context, page }) => {
+    const { mine, work } = await openBoth(context, page)
+    // Another window follows the sign-out without being asked to sign in.
+    const other = await context.newPage()
+    await open(other)
+    await expect(other.locator('section.column').nth(1).getByText('seen by work')).toBeVisible()
+
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await page.getByRole('button', { name: `Sign out @${ME.handle}` }).click()
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Done' }).click()
+    for (const p of [page, other]) {
+      await expect(p.locator('section.column').first()).toContainText(`belongs to @${ME.handle}, which is not signed in here`)
+      await expect(p.locator('section.column').nth(1).getByText('seen by work')).toBeVisible()
+      await expect(signInPrompt(p)).toHaveCount(0)
+    }
+
+    await mine.getByRole('button', { name: 'Sign in' }).click()
+    await signIn(page, 'Sign in to Bluesky', ME.handle)
+    await expect(mine.getByText('seen by me')).toBeVisible()
+    await expect(work.getByText('seen by work')).toBeVisible()
+  })
+
+  test('two windows sharing two accounts keep both going when the logins are renewed', async ({ context, page }) => {
+    const { fake } = await openBoth(context, page)
+    const other = await context.newPage()
+    await open(other)
+    await expect(other.locator('section.column').nth(1).getByText('seen by work')).toBeVisible()
+
+    fake.expireAccess()
+    fake.timelines.set(ME.did, [makePost(alice, 'me renewed')])
+    fake.timelines.set(WORK.did, [makePost(bob, 'work renewed')])
+    await Promise.all(
+      [page, other].map(async (p) => {
+        // One after the other: a page has a single mouse.
+        await p.getByTitle('Refresh now').nth(0).click()
+        await p.getByTitle('Refresh now').nth(1).click()
+      }),
+    )
+    for (const p of [page, other]) {
+      await expect(p.getByText('me renewed')).toBeVisible()
+      await expect(p.getByText('work renewed')).toBeVisible()
+      await expect(signInPrompt(p)).toHaveCount(0)
+    }
+  })
+})

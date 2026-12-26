@@ -1,3 +1,4 @@
+import { parseAccountRef } from './accounts'
 import type { ColumnConfig } from './columns'
 import type { SpoilerShield } from './spoilers'
 
@@ -33,7 +34,7 @@ export function parseColumns(json: string): ColumnConfig[] {
   const list = Array.isArray(data) ? data : (data as { columns?: unknown })?.columns
   if (!Array.isArray(list)) throw new Error('No columns found in that file.')
   const ids = new Set<string>()
-  return list.map((c: Record<string, unknown> | null, i) => {
+  const columns = list.map((c: Record<string, unknown> | null, i): ColumnConfig => {
     if (!c || typeof c !== 'object') throw new Error(`Column ${i + 1} is not valid.`)
     // Columns are told apart by id, so a repeated one gets its own.
     let id = typeof c.id === 'string' && c.id ? c.id : `col-${i}`
@@ -52,6 +53,11 @@ export function parseColumns(json: string): ColumnConfig[] {
         break
     }
     throw new Error(`Column ${i + 1} is not valid.`)
+  })
+  // Files from before there could be several accounts do not name one.
+  return columns.map((c, i) => {
+    const account = parseAccountRef(list[i].account)
+    return account ? { ...c, account } : c
   })
 }
 

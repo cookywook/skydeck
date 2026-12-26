@@ -190,6 +190,30 @@ main {
   padding: 0 6px;
 }
 
+.column-status {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Which account the column belongs to, quiet until it is wanted. */
+.column-account {
+  flex: 0 1 auto;
+  min-width: 60px;
+  max-width: 60%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.column-account option {
+  background: var(--panel);
+}
+
 .health {
   font-size: 12px;
   margin-top: 2px;
