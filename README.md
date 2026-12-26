@@ -42,7 +42,8 @@ Sign in separately on each device. Each one then holds its own login, so they ca
 - Attach up to four images to a post or reply with **🖼 Image or video**, or paste or drop them into the composer.
   They are resized and re-encoded before upload, which also strips location data from photos.
 - Attach one video instead (MP4, MOV, WebM or MPEG, up to 10 minutes and 300 MB) the same way. It uploads and is
-  processed by Bluesky while you write, and **Post** waits until it is ready. Unlike images, the file is sent as it is,
+  processed by Bluesky while you write. Press **Post** without waiting if you like: the post moves to the corner of
+  the deck, shows how the video is getting on, and goes out when it is ready, as long as the page stays open. Unlike images, the file is sent as it is,
   including any location your camera saved in it. Bluesky takes videos only from accounts
   with a confirmed email address, and limits how many you can upload in a day.
 - **✨** beside an image's alt text asks Claude to write it. This uses your own
