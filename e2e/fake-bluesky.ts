@@ -70,6 +70,8 @@ export class FakeBluesky {
   authorFeeds = new Map<string, Post[]>()
   /** Custom feeds by at:// URI. */
   feeds = new Map<string, Post[]>()
+  /** Who liked which post, newest first. */
+  likes: { by: Author; post: Post }[] = []
   /** What every search finds. */
   searchResults: Post[] = []
   /** When set, every request fails as if the network were down. */
@@ -207,9 +209,20 @@ export class FakeBluesky {
       case 'app.bsky.feed.searchPosts':
         return json({ posts: this.searchResults })
       case 'app.bsky.notification.listNotifications':
-        return json({ notifications: [] })
+        return json({
+          notifications: this.likes.map(({ by, post }, i) => ({
+            uri: `at://${by.did}/app.bsky.feed.like/like${i}`,
+            cid: CID,
+            author: by,
+            reason: 'like',
+            reasonSubject: post.uri,
+            record: { $type: 'app.bsky.feed.like', subject: { uri: post.uri, cid: post.cid }, createdAt: at(1) },
+            isRead: false,
+            indexedAt: at(1),
+          })),
+        })
       case 'app.bsky.feed.getPosts':
-        return json({ posts: [] })
+        return json({ posts: this.likes.map((l) => l.post).filter((p) => q.getAll('uris').includes(p.uri)) })
       case 'app.bsky.actor.getPreferences':
         return json({ preferences: [] })
       case 'app.bsky.labeler.getServices':

@@ -262,6 +262,7 @@ test.describe('settings', () => {
 
   test('signs out from Settings', async ({ context, page }) => {
     const fake = new FakeBluesky()
+    await context.addInitScript(() => localStorage.setItem('skydeck.anthropicKey', 'sk-test'))
     await start(context, fake)
     await open(page)
 
@@ -269,6 +270,94 @@ test.describe('settings', () => {
     await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Sign out' }).click()
     await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveCount(0)
     await expect(page.getByLabel('Handle')).toBeVisible()
+    // Neither the login nor the Anthropic key is left behind on a shared computer.
+    const stored = () => page.evaluate(() => [localStorage.getItem('skydeck.session'), localStorage.getItem('skydeck.anthropicKey')])
+    await expect.poll(stored).toEqual([null, null])
+  })
+
+  test('forgets the Anthropic key', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    await context.addInitScript(() => localStorage.setItem('skydeck.anthropicKey', 'sk-test'))
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'Settings' }).click()
+    const altText = page.getByRole('dialog', { name: 'Settings' }).getByRole('region', { name: 'Alt text' })
+    await altText.getByRole('button', { name: 'Forget key' }).click()
+    await expect(altText).toContainText('Add an Anthropic API key')
+    await expect(altText.getByRole('button')).toHaveCount(0)
+    expect(await page.evaluate(() => localStorage.getItem('skydeck.anthropicKey'))).toBeNull()
+  })
+
+  test('keeps the sound and desktop alert choices', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    // Headless Chromium always says "denied", whatever permissions the test grants.
+    await context.addInitScript(() => {
+      Object.defineProperty(Notification, 'permission', { get: () => 'granted' })
+    })
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'Settings' }).click()
+    const notifications = page.getByRole('dialog', { name: 'Settings' }).getByRole('region', { name: 'Notifications' })
+    const sound = notifications.getByLabel('Play a sound for new notifications')
+    const alerts = notifications.getByLabel('Show desktop alerts')
+    await expect(sound).toBeChecked()
+    await expect(alerts).not.toBeChecked()
+    await sound.click()
+    await alerts.click()
+    await expect(sound).not.toBeChecked()
+    await expect(alerts).toBeChecked()
+
+    await page.reload()
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await expect(sound).not.toBeChecked()
+    await expect(alerts).toBeChecked()
+  })
+
+  test('says so when the browser blocks desktop alerts', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    await context.addInitScript(() => {
+      Object.defineProperty(Notification, 'permission', { get: () => 'denied' })
+    })
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'Settings' }).click()
+    const notifications = page.getByRole('dialog', { name: 'Settings' }).getByRole('region', { name: 'Notifications' })
+    await notifications.getByLabel('Show desktop alerts').click()
+    await expect(notifications.getByRole('alert')).toContainText('Your browser is blocking notifications')
+    await expect(notifications.getByLabel('Show desktop alerts')).not.toBeChecked()
+  })
+
+  test('copies columns, languages and spoiler shields to another device', async ({ browser, context, page }) => {
+    const fake = new FakeBluesky()
+    await context.addInitScript(() => {
+      localStorage.setItem('skydeck.languages', '["cy"]')
+      const shield = { id: 'x', topic: 'Avengers: Doomsday', words: [], until: Date.now() + 86_400_000 }
+      localStorage.setItem('skydeck.spoilers', JSON.stringify([shield]))
+    })
+    await start(context, fake, undefined, [HOME, { id: 'cats', kind: 'search', title: 'Cats', query: 'cats' }])
+    await open(page)
+    await page.getByRole('button', { name: 'Settings' }).click()
+    const downloading = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Export to a file' }).click()
+    const file = await (await downloading).path()
+
+    const otherContext = await browser.newContext()
+    const otherFake = new FakeBluesky()
+    await start(otherContext, otherFake)
+    const other = await otherContext.newPage()
+    await open(other)
+    await expect(other.locator('section.column')).toHaveCount(1)
+    await other.getByRole('button', { name: 'Settings' }).click()
+    const settings = other.getByRole('dialog', { name: 'Settings' })
+    await settings.getByLabel('Settings file').setInputFiles(file)
+    await expect(settings.getByRole('region', { name: 'Languages' })).toContainText('show Welsh')
+    await expect(settings.getByRole('region', { name: 'Spoilers' })).toContainText('Hiding spoilers for Avengers: Doomsday')
+    await expect(other.locator('section.column')).toHaveCount(2)
+    await expect(other.locator('section.column').nth(1)).toContainText('Cats')
+    await otherContext.close()
   })
 })
 
@@ -321,9 +410,39 @@ test.describe('language filters', () => {
     await expect(column.getByText('No posts here in your chosen languages yet.')).toBeVisible()
     await expect(column.getByText('nur auf Deutsch')).toHaveCount(0)
   })
+
+  test('takes a language outside the usual list, and Cancel changes nothing', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.searchResults = [makePost(alice, 'a post in Gaelic', { langs: ['gd'] }), makePost(bob, 'a post in English', { langs: ['en'] })]
+    await start(context, fake, undefined, [{ id: 'search', kind: 'search', title: 'cats', query: 'cats' }])
+    const column = await open(page)
+
+    await openSetting(page, 'Languages')
+    const dialog = page.getByRole('dialog', { name: 'Languages' })
+    await dialog.getByLabel('Other languages').fill('gd')
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect(column.getByText('a post in English')).toHaveCount(0)
+    await expect(column.getByText('a post in Gaelic')).toBeVisible()
+
+    // It now has a box of its own, so it can be unticked; cancelling leaves it on.
+    const languages = page.getByRole('dialog', { name: 'Settings' }).getByRole('region', { name: 'Languages' })
+    await languages.getByRole('button').click()
+    await dialog.getByLabel(/Gaelic/).uncheck()
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(languages).toContainText('Gaelic')
+    await expect(column.getByText('a post in English')).toHaveCount(0)
+  })
 })
 
 test.describe('spoilers', () => {
+  /** Starts with a shield already running. Only the first load is seeded, so changes made in the app last. */
+  const shieldDoomsday = (context: BrowserContext) =>
+    context.addInitScript(() => {
+      if (localStorage.getItem('e2e.seeded')) return
+      const shield = { id: 'x', topic: 'Avengers: Doomsday', words: ['Doomsday'], until: Date.now() + 86_400_000 }
+      localStorage.setItem('skydeck.spoilers', JSON.stringify([shield]))
+    })
+
   test('folds posts on a topic until the shield ends, and Show opens one', async ({ context, page }) => {
     const fake = new FakeBluesky()
     fake.timeline = [makePost(alice, 'Doctor Doom was behind it all along'), makePost(bob, 'nothing to do with films')]
@@ -365,6 +484,60 @@ test.describe('spoilers', () => {
 
     await expect(column.locator('.post.folded', { hasText: 'Possible spoiler' })).toBeVisible()
     await expect(column.getByText('Doomsday ending explained')).toBeVisible({ timeout: 15_000 })
+  })
+
+  test('a shield can be kept for longer, or stopped early', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [makePost(alice, 'Doomsday ending explained')]
+    await shieldDoomsday(context)
+    await start(context, fake)
+    const column = await open(page)
+    await expect(column.locator('.post.folded', { hasText: 'Possible spoiler' })).toBeVisible()
+
+    await openSetting(page, 'Spoilers')
+    const dialog = page.getByRole('dialog', { name: 'Spoilers' })
+    const until = () => page.evaluate(() => JSON.parse(localStorage.getItem('skydeck.spoilers')!)[0].until as number)
+    const before = await until()
+    await dialog.getByRole('button', { name: '+1 week' }).click()
+    await expect.poll(until).toBe(before + 7 * 86_400_000)
+
+    await dialog.getByRole('button', { name: 'Stop' }).click()
+    await expect(column.getByText('Doomsday ending explained')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Done' }).click()
+    await expect(page.getByRole('dialog', { name: 'Settings' })).toContainText('No spoilers hidden')
+  })
+
+  test('folds replies in an opened conversation', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const root = makePost(alice, 'what did everyone think?', { replyCount: 1 })
+    fake.timeline = [root]
+    fake.threads.set(root.uri, {
+      parents: [],
+      node: { post: root, replies: [{ post: makePost(bob, 'Doomsday broke my heart'), replies: [] }] },
+    })
+    await shieldDoomsday(context)
+    await start(context, fake)
+    const column = await open(page)
+
+    await column.getByText('what did everyone think?').click()
+    const panel = column.locator('.panel')
+    await expect(panel.locator('.post.folded', { hasText: 'Possible spoiler: Avengers: Doomsday' })).toBeVisible()
+    await expect(panel.getByText('Doomsday broke my heart')).toHaveCount(0)
+  })
+
+  test('keeps spoilers out of the Notifications column', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.likes = [
+      { by: alice, post: makePost(ME, 'Doomsday broke my heart') },
+      { by: bob, post: makePost(ME, 'nice weather today') },
+    ]
+    await shieldDoomsday(context)
+    await start(context, fake, undefined, [{ id: 'notifications', kind: 'notifications', title: 'Notifications' }])
+    const column = await open(page)
+
+    await expect(column.getByText('nice weather today')).toBeVisible()
+    await expect(column.locator('.notif', { hasText: 'Alice liked your post' })).toContainText('Possible spoiler: Avengers: Doomsday')
+    await expect(column.getByText('Doomsday broke my heart')).toHaveCount(0)
   })
 })
 

@@ -573,8 +573,9 @@ export function AddColumn({ onAdd, onClose }: { onAdd(c: ColumnConfig): void; on
 export function Languages({ chosen, onSave, onClose }: { chosen: readonly string[]; onSave(l: string[]): void; onClose(): void }) {
   const [picked, setPicked] = useState<string[]>([...chosen])
   const [other, setOther] = useState('')
-  // Codes chosen earlier that are not in the usual list still get a box, so they can be unticked.
-  const offered = [...COMMON_LANGUAGES, ...picked.filter((l) => !COMMON_LANGUAGES.includes(l))]
+  // Codes chosen earlier that are not in the usual list still get a box, so they can be unticked,
+  // and it stays there once unticked in case that was a slip.
+  const offered = [...COMMON_LANGUAGES, ...chosen.filter((l) => !COMMON_LANGUAGES.includes(l))]
   const toggle = (code: string, on: boolean) =>
     setPicked((p) => (on ? [...p.filter((l) => l !== code), code] : p.filter((l) => l !== code)))
 
