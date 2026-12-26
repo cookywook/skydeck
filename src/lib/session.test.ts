@@ -180,6 +180,34 @@ describe('SessionManager', () => {
     expect(told).toBe(1)
   })
 
+  it('tells the columns to try again once tokens from another window are taken over', async () => {
+    const { store, agent } = setup()
+    store.save(sess('r1'))
+    agent.valid.add('r1')
+    const adopted: string[] = []
+    const m = new SessionManager(
+      store,
+      (persist) => {
+        agent.persist = persist
+        return agent
+      },
+      (_, s) => adopted.push(s.refreshJwt),
+      GRACE_MS,
+    )
+    await m.start()
+    let told = 0
+    m.subscribe(() => told++)
+
+    store.save(sess('r2'))
+    await m.syncFromStore()
+    expect(adopted).toEqual(['r2'])
+    expect(told).toBe(1)
+
+    // Nothing new in storage: nothing to try again for.
+    await m.syncFromStore()
+    expect(told).toBe(1)
+  })
+
   it('goes offline without discarding the session, then recovers', async () => {
     const { make, store, agent } = setup()
     store.save(sess('good'))

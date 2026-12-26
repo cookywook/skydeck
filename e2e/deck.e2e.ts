@@ -434,6 +434,79 @@ test.describe('language filters', () => {
   })
 })
 
+test.describe('list columns', () => {
+  const MINE = `at://${ME.did}/app.bsky.graph.list/mates`
+  const THEIRS = 'at://did:plc:bob/app.bsky.graph.list/writers'
+  const MUTED = 'at://did:plc:bob/app.bsky.graph.list/pests'
+
+  test('adds one of your own lists, keeps it up to date and remembers it', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.lists.set(`at://${ME.did}/app.bsky.graph.list/pests`, { name: 'My pests', purpose: 'modlist', posts: [] })
+    fake.lists.set(MINE, { name: 'Mates', purpose: 'curatelist', posts: [makePost(alice, 'from a mate')] })
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'Add column' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add column' })
+    await dialog.getByLabel('Type').selectOption('list')
+    const choice = dialog.getByRole('combobox', { name: 'List', exact: true })
+    await expect(choice.locator('option')).toHaveText(['Mates', 'Another list, by link…'])
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+
+    const column = page.locator('section.column', { has: page.getByRole('heading', { name: 'Mates' }) })
+    await expect(column.getByText('from a mate')).toBeVisible()
+    await expect(column.locator('.health')).toContainText(/updated \d+s ago/)
+
+    fake.lists.get(MINE)!.posts.unshift(makePost(bob, 'a newer one'))
+    await column.getByTitle('Refresh now').click()
+    await expect(column.getByText('a newer one')).toBeVisible()
+
+    await page.reload()
+    await expect(column.getByText('a newer one')).toBeVisible()
+
+    // Deleted in Bluesky: the column says something is wrong rather than sitting on old posts.
+    fake.lists.delete(MINE)
+    await column.getByTitle('Refresh now').click()
+    await expect(column.locator('.health.error')).toContainText('UnknownList')
+  })
+
+  test("adds someone else's list by link, but not one for muting", async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.lists.set(THEIRS, { name: 'Writers', purpose: 'curatelist', posts: [makePost(alice, 'chapter one')] })
+    fake.lists.set(MUTED, { name: 'Pests', purpose: 'modlist', posts: [] })
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'Add column' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add column' })
+    await dialog.getByLabel('Type').selectOption('list')
+    await dialog.getByLabel('List link').fill('https://bsky.app/profile/bob.test/lists/pests')
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(dialog.getByText('for muting or blocking people')).toBeVisible()
+
+    await dialog.getByLabel('List link').fill('https://bsky.app/profile/bob.test/lists/writers')
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+    const column = page.locator('section.column', { has: page.getByRole('heading', { name: 'Writers' }) })
+    await expect(column.getByText('chapter one')).toBeVisible()
+  })
+
+  test('still takes a link when your own lists cannot be loaded', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.lists.set(THEIRS, { name: 'Writers', purpose: 'curatelist', posts: [makePost(alice, 'chapter one')] })
+    await start(context, fake)
+    await open(page)
+    await page.getByRole('button', { name: 'Add column' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add column' })
+    fake.offline = true
+    await dialog.getByLabel('Type').selectOption('list')
+    await expect(dialog.getByText('Your own lists could not be loaded')).toBeVisible()
+    fake.offline = false
+    await dialog.getByLabel('List link').fill(THEIRS)
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(page.getByText('chapter one')).toBeVisible()
+  })
+})
+
 test.describe('spoilers', () => {
   /** Starts with a shield already running. Only the first load is seeded, so changes made in the app last. */
   const shieldDoomsday = (context: BrowserContext) =>

@@ -153,6 +153,9 @@ export class SessionManager<A extends AgentLike> {
     if (this.adopt && inUse && !this.resuming && saved.did === this.held?.did) {
       this.held = saved
       this.adopt(this.agent, saved)
+      // A request caught mid-renewal by the takeover fails as expired; the columns try again
+      // now with the new tokens rather than showing that until their next turn.
+      this.notify()
       return
     }
     await this.resume(saved)

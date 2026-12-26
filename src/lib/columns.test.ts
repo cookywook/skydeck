@@ -12,6 +12,7 @@ import {
   olderCursor,
   groupNotifications,
   parseFeedRef,
+  parseListRef,
   repostUris,
   relativeTime,
   showInHome,
@@ -208,6 +209,23 @@ describe('parseFeedRef', () => {
   })
 })
 
+describe('parseListRef', () => {
+  const resolve = async (handle: string) => `did:plc:resolved-${handle}`
+
+  it('accepts list addresses and bsky.app list links', async () => {
+    const uri = 'at://did:plc:abc/app.bsky.graph.list/3k'
+    expect(await parseListRef(` ${uri} `, resolve)).toBe(uri)
+    expect(await parseListRef('https://bsky.app/profile/did:plc:abc/lists/3k', resolve)).toBe(uri)
+    expect(await parseListRef('https://bsky.app/profile/a.test/lists/3k?x=1', resolve)).toBe(
+      'at://did:plc:resolved-a.test/app.bsky.graph.list/3k',
+    )
+  })
+
+  it('rejects anything else, including a feed link', async () => {
+    await expect(parseListRef('https://bsky.app/profile/a.test/feed/f', resolve)).rejects.toThrow(/list link/)
+  })
+})
+
 describe('relativeTime', () => {
   const at = Date.parse('2026-10-13T12:00:00Z')
   it.each([
@@ -256,12 +274,17 @@ describe('column settings', () => {
   })
 
   it('round-trips through export and import', () => {
-    const cols = [...defaultColumns(), { id: 's', kind: 'search' as const, title: 'cats', query: 'cats' }]
+    const cols = [
+      ...defaultColumns(),
+      { id: 's', kind: 'search' as const, title: 'cats', query: 'cats' },
+      { id: 'l', kind: 'list' as const, title: 'Mates', list: 'at://did:plc:me/app.bsky.graph.list/1' },
+    ]
     expect(parseColumns(exportColumns(cols))).toEqual(cols)
   })
 
   it('rejects malformed files', () => {
     expect(() => parseColumns('{"columns":[{"kind":"feed"}]}')).toThrow(/Column 1/)
+    expect(() => parseColumns('{"columns":[{"kind":"list"}]}')).toThrow(/Column 1/)
     expect(() => parseColumns('{}')).toThrow(/No columns/)
   })
 })
