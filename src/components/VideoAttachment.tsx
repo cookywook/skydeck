@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { BlobRef } from '@atproto/api'
 import { readVideo, uploadVideo, videoErrorText, videoProblem, type VideoAgent, type VideoInfo, type VideoProgress } from '../lib/video'
 
@@ -79,6 +80,61 @@ function statusText({ blob, progress }: VideoDraft): string {
   if (!progress) return 'Checking the video…'
   const percent = progress.done === undefined ? '' : ` ${Math.floor(progress.done * 100)}%`
   return progress.stage === 'uploading' ? `Uploading…${percent}` : `${progress.step ?? 'Bluesky is processing the video…'}${percent}`
+}
+
+interface WaitingProps {
+  video: VideoDraft
+  text: string
+  /** Which account it goes out from, named when there is more than one. */
+  from?: string
+  stage: 'waiting' | 'sending' | 'sent'
+  error: string
+  onRetry?(): void
+  onEdit(): void
+  onCancel(): void
+}
+
+/** A post that has been sent off before its video was ready, shown in the corner of the deck until it is out. */
+export function WaitingPost({ video, text, from, stage, error, onRetry, onEdit, onCancel }: WaitingProps) {
+  const corner = document.getElementById('waiting-posts')
+  if (!corner) return null
+  const status = stage === 'sent' ? 'Posted' : stage === 'sending' || video.blob ? 'Posting…' : statusText(video)
+  return createPortal(
+    <section className="waiting-post" aria-label="Post waiting for its video">
+      <video src={video.url} muted playsInline preload="metadata" aria-hidden="true" />
+      <div className="about">
+        <div className="what">{text.trim() || 'Video post'}</div>
+        {from && <div className="muted small">from @{from}</div>}
+        {error ? (
+          <p className="error small" role="alert">
+            Not posted. {error}
+          </p>
+        ) : (
+          <div className="video-status muted small">
+            <span role="status">{status}</span>
+            {stage === 'waiting' && !video.blob && <progress value={video.progress?.done} aria-label="Video progress" />}
+          </div>
+        )}
+        {(error || stage === 'waiting') && (
+          <div className="buttons">
+            {!error && <span className="muted small">Goes out when ready. Keep this page open.</span>}
+            {error && onRetry && (
+              <button type="button" onClick={onRetry}>
+                Try again
+              </button>
+            )}
+            <button type="button" onClick={onEdit}>
+              Edit
+            </button>
+            <button type="button" onClick={onCancel}>
+              Discard
+            </button>
+          </div>
+        )}
+      </div>
+    </section>,
+    corner,
+  )
 }
 
 interface Props {

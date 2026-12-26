@@ -902,16 +902,13 @@ test.describe('writing posts', () => {
     await pick(composer, WEBM, 'clip.webm', 'video/webm')
     await composer.getByLabel('Alt text').fill('A blue square turning purple')
 
-    // Posting now would leave the video out, so the button waits.
     await expect(composer.getByText('Bluesky is converting the video…', { exact: true })).toBeVisible()
     fake.videoJob = () => ({ state: 'JOB_STATE_ENCODING', progress: 40 })
     await expect(composer.getByText('Bluesky is converting the video… 40%')).toBeVisible()
-    const post = composer.getByRole('button', { name: 'Post', exact: true })
-    await expect(post).toBeDisabled()
 
     fake.videoJob = finished
     await expect(composer.getByText('Ready to post')).toBeVisible()
-    await post.click()
+    await composer.getByRole('button', { name: 'Post', exact: true }).click()
     await expect(composer).toHaveCount(0)
 
     expect([...fake.videoParts.keys()].sort()).toEqual([1, 2])
@@ -940,6 +937,109 @@ test.describe('writing posts', () => {
     fake.videoJob = finished
     await composer.getByRole('button', { name: 'Try again' }).click()
     await expect(composer.getByText('Ready to post')).toBeVisible()
+  })
+
+  test('Post can be pressed early: the post waits in the corner and goes out once', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const finished = fake.videoJob
+    fake.videoJob = () => ({ state: 'JOB_STATE_ENCODING', progress: 40 })
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'New post' }).click()
+    const composer = page.getByRole('dialog', { name: 'New post' })
+    await composer.getByPlaceholder("What's up?").fill('sent early')
+    await pick(composer, WEBM, 'clip.webm', 'video/webm')
+    await composer.getByRole('button', { name: 'Post', exact: true }).click()
+
+    await expect(composer).toHaveCount(0)
+    const waiting = page.getByRole('region', { name: 'Post waiting for its video' })
+    await expect(waiting).toContainText('sent early')
+    await expect(waiting).toContainText('Bluesky is converting the video… 40%')
+    expect(posts(fake)).toHaveLength(0)
+
+    // The deck stays usable: another post can go out in the meantime.
+    await page.getByRole('button', { name: 'New post' }).click()
+    await composer.getByPlaceholder("What's up?").fill('meanwhile')
+    await composer.getByRole('button', { name: 'Post', exact: true }).click()
+    await expect(composer).toHaveCount(0)
+    await expect(waiting).toBeVisible()
+
+    fake.videoJob = finished
+    await expect(waiting).toContainText('Posted')
+    await expect(waiting).toHaveCount(0, { timeout: 8_000 })
+    expect(posts(fake).map((p) => p.text)).toEqual(['meanwhile', 'sent early'])
+    expect(posts(fake)[1].embed.$type).toBe('app.bsky.embed.video')
+  })
+
+  test('a waiting post whose video fails says so, and can be edited or tried again', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const finished = fake.videoJob
+    fake.videoJob = () => ({ state: 'JOB_STATE_ENCODING' })
+    await start(context, fake)
+    await open(page)
+
+    await page.getByRole('button', { name: 'New post' }).click()
+    const composer = page.getByRole('dialog', { name: 'New post' })
+    await composer.getByPlaceholder("What's up?").fill('not lost')
+    await pick(composer, WEBM, 'clip.webm', 'video/webm')
+    await composer.getByRole('button', { name: 'Post', exact: true }).click()
+
+    const waiting = page.getByRole('region', { name: 'Post waiting for its video' })
+    fake.videoJob = () => ({ state: 'JOB_STATE_FAILED', failureCode: 'pds_upload_failure' })
+    await expect(waiting.getByRole('alert')).toContainText('Not posted.')
+
+    await waiting.getByRole('button', { name: 'Edit' }).click()
+    await expect(waiting).toHaveCount(0)
+    await expect(composer.getByPlaceholder("What's up?")).toHaveValue('not lost')
+    fake.videoJob = () => ({ state: 'JOB_STATE_ENCODING' })
+    await composer.getByRole('button', { name: 'Try again' }).click()
+    await composer.getByRole('button', { name: 'Post', exact: true }).click()
+
+    fake.videoJob = () => ({ state: 'JOB_STATE_FAILED' })
+    await expect(waiting.getByRole('alert')).toBeVisible()
+    fake.videoJob = finished
+    await waiting.getByRole('button', { name: 'Try again' }).click()
+    await expect(waiting).toContainText('Posted')
+    expect(posts(fake).map((p) => p.text)).toEqual(['not lost'])
+  })
+
+  test('a waiting post never goes out from another account when its own is signed out', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    const finished = fake.videoJob
+    fake.videoJob = () => ({ state: 'JOB_STATE_ENCODING' })
+    await start(context, fake)
+    await context.addInitScript(
+      ({ me, work }) => {
+        localStorage.setItem('skydeck.session.did:plc:work', JSON.stringify(work))
+        localStorage.setItem('skydeck.accounts', JSON.stringify([
+          { ...me, key: 'skydeck.session' },
+          { did: work.did, handle: work.handle, key: 'skydeck.session.did:plc:work' },
+        ]))
+      },
+      { me: ME, work: fake.issueSession(WORK) },
+    )
+    await open(page)
+
+    await page.getByRole('button', { name: 'New post' }).click()
+    const composer = page.getByRole('dialog', { name: 'New post' })
+    await composer.getByLabel('Post as').selectOption(`@${WORK.handle}`)
+    await pick(composer, WEBM, 'clip.webm', 'video/webm')
+    await composer.getByRole('button', { name: 'Post', exact: true }).click()
+    const waiting = page.getByRole('region', { name: 'Post waiting for its video' })
+    await expect(waiting).toContainText(`from @${WORK.handle}`)
+
+    // Another window signs that account out.
+    const other = await context.newPage()
+    await other.goto('./icon.svg')
+    await other.evaluate(() => {
+      const list = JSON.parse(localStorage.getItem('skydeck.accounts')!) as { did: string }[]
+      localStorage.setItem('skydeck.accounts', JSON.stringify(list.filter((a) => a.did !== 'did:plc:work')))
+    })
+    await expect(waiting.getByRole('alert')).toContainText('no longer signed in')
+    fake.videoJob = finished
+    await page.waitForTimeout(2_500)
+    expect(posts(fake)).toHaveLength(0)
   })
 
   test('sends the video to the other account when the composer is switched to it', async ({ context, page }) => {

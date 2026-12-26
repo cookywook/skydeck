@@ -13,12 +13,12 @@ import { defaultModerationOpts, loadModerationOpts, type AccountOverrides } from
 import { exportedLanguages, loadLanguages, saveLanguages } from './lib/languages'
 import { needsSignIn, statusMessage } from './lib/session'
 import { activeShields, exportedShields, loadShields, nextEnd, saveShields, type SpoilerShield } from './lib/spoilers'
-import { exportColumns, loadColumns, parseColumns, saveApiKey, saveColumns } from './lib/settings'
+import { exportColumns, loadColumns, newId, parseColumns, saveApiKey, saveColumns } from './lib/settings'
 
 const MODERATION_REFRESH_MS = 30 * 60_000
 
 /** `from` is the account whose column the reply or quote was started in. */
-type Draft = { from?: string; replyTo?: AppBskyFeedDefs.PostView; quote?: AppBskyFeedDefs.PostView }
+type Draft = { id: string; from?: string; replyTo?: AppBskyFeedDefs.PostView; quote?: AppBskyFeedDefs.PostView }
 
 /** Keeps one account's moderation settings loaded. They are changed in Bluesky's own app, so they are re-read now and then. */
 function ModerationLoader({ session, onLoad }: { session: Session; onLoad(opts: ModerationOpts): void }) {
@@ -46,7 +46,9 @@ function ModerationLoader({ session, onLoad }: { session: Session; onLoad(opts: 
 export function App({ accounts }: { accounts: Accounts }) {
   const signedIn = useAccounts(accounts)
   const [columns, setColumns] = useState<ColumnConfig[]>(() => loadColumns(localStorage))
-  const [draft, setDraft] = useState<Draft | null>(null)
+  // More than one when a post is waiting in the corner for its video while another is written.
+  const [drafts, setDrafts] = useState<readonly Draft[]>([])
+  const write = (draft: Omit<Draft, 'id'>) => setDrafts((all) => [...all, { ...draft, id: newId() }])
   const [adding, setAdding] = useState(false)
   const [choosingLanguages, setChoosingLanguages] = useState(false)
   const [languages, setLanguages] = useState<string[]>(() => loadLanguages(localStorage))
@@ -109,8 +111,8 @@ export function App({ accounts }: { accounts: Accounts }) {
             session,
             accountDid: me,
             signedIn,
-            compose: (replyTo) => setDraft({ from: me, replyTo }),
-            quote: (quote) => setDraft({ from: me, quote }),
+            compose: (replyTo) => write({ from: me, replyTo }),
+            quote: (quote) => write({ from: me, quote }),
             // Each column supplies its own; outside a column there is nowhere to show a thread.
             openThread: () => {},
             openProfile: () => {},
@@ -209,7 +211,7 @@ export function App({ accounts }: { accounts: Accounts }) {
       ))}
       <div className="app">
         <nav className="sidebar">
-          <button type="button" className="primary" title="New post" aria-label="New post" onClick={() => setDraft({})}>
+          <button type="button" className="primary" title="New post" aria-label="New post" onClick={() => write({})}>
             ✎
           </button>
           <button type="button" title="Add column" aria-label="Add column" onClick={() => setAdding(true)}>
@@ -264,7 +266,10 @@ export function App({ accounts }: { accounts: Accounts }) {
           </div>
         </main>
         {media && <Lightbox media={media} onClose={() => setMedia(null)} />}
-        {draft && <Composer from={draft.from} replyTo={draft.replyTo} quote={draft.quote} onClose={() => setDraft(null)} />}
+        <div id="waiting-posts" />
+        {drafts.map(({ id, ...draft }) => (
+          <Composer key={id} {...draft} onClose={() => setDrafts((all) => all.filter((d) => d.id !== id))} />
+        ))}
         {adding && <AddColumn onAdd={(c) => setColumns((cols) => [...cols, c])} onClose={() => setAdding(false)} />}
         {settingsOpen && (
           <Settings

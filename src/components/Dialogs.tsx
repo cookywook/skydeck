@@ -8,9 +8,9 @@ import { loadApiKey, newId, saveApiKey } from '../lib/settings'
 import { cleanLanguages, COMMON_LANGUAGES, languageName } from '../lib/languages'
 import { splitWords, type SpoilerShield } from '../lib/spoilers'
 import { blockAccount, REPORT_DETAILS_MAX, REPORT_REASONS, reportPost, type ReportReason } from '../lib/report'
-import { isVideo, VIDEO_ACCEPT } from '../lib/video'
+import { isVideo, VIDEO_ACCEPT, videoProblem } from '../lib/video'
 import { Avatar, displayName } from './PostCard'
-import { useVideoDraft, VideoAttachment } from './VideoAttachment'
+import { useVideoDraft, VideoAttachment, WaitingPost } from './VideoAttachment'
 
 const MAX_GRAPHEMES = 300
 
@@ -221,6 +221,9 @@ function useChosenAccount(initial?: string) {
   return [signedIn.find((a) => a.did === did) ?? signedIn[0], setDid] as const
 }
 
+/** How long the corner of the deck says that a waiting post has gone out. */
+const POSTED_MS = 5_000
+
 interface ComposerProps {
   /** The account to start from: for a reply or quote, the one whose column it was opened in. */
   from?: string
@@ -255,6 +258,7 @@ interface Attachment extends PreparedImage {
 }
 
 export function Composer({ from, replyTo, quote, onClose }: ComposerProps) {
+  const { signedIn } = useApp()
   const [account, setAccount] = useChosenAccount(from)
   const { session } = account
   const [text, setText] = useState('')
@@ -270,6 +274,9 @@ export function Composer({ from, replyTo, quote, onClose }: ComposerProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const { video, ...videoDraft } = useVideoDraft(session.agent)
+  /** Set to the posting account once Post is pressed with the video still on its way: the dialog closes and the post follows. */
+  const [waitingAs, setWaitingAs] = useState<string | null>(null)
+  const [sent, setSent] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
   const left = MAX_GRAPHEMES - new RichText({ text }).graphemeLength
   const slots = MAX_IMAGES - images.length - preparing
@@ -283,8 +290,8 @@ export function Composer({ from, replyTo, quote, onClose }: ComposerProps) {
   }
   // A quote, images or a video can go out with no text of their own, as in the Bluesky app.
   const hasContent = text.trim().length > 0 || !!quote || images.length > 0 || !!video
-  // A video still on its way, or one that failed, holds the post back rather than being left out of it.
-  const canSend = !busy && !preparing && !describing.length && (!video || !!video.blob) && hasContent && left >= 0
+  // A video still on its way makes the post wait for it; one that failed has to be dealt with first.
+  const canSend = !busy && !preparing && !describing.length && !video?.error && hasContent && left >= 0
 
   const urls = useRef<string[]>([])
   urls.current = images.map((img) => img.url)
@@ -388,6 +395,12 @@ export function Composer({ from, replyTo, quote, onClose }: ComposerProps) {
 
   const send = async () => {
     if (!canSend) return
+    if (video && !video.blob) {
+      // Held to this account even if the deck's main account changes meanwhile.
+      setAccount(account.did)
+      setError('')
+      return setWaitingAs(account.did)
+    }
     setBusy(true)
     setError('')
     try {
@@ -411,11 +424,50 @@ export function Composer({ from, replyTo, quote, onClose }: ComposerProps) {
         embed: postEmbed(uploaded, quote, video?.blob && { ...video, blob: video.blob }),
         langs: [navigator.language.split('-')[0]],
       })
-      onClose()
+      if (waitingAs) setSent(true)
+      else onClose()
     } catch (err) {
       setError(errorText(err))
       setBusy(false)
     }
+  }
+
+  // Signing the account out must not send the post from whichever account is left.
+  const accountGone = !!waitingAs && waitingAs !== account.did
+  const videoReady = !!video?.blob
+  useEffect(() => {
+    if (waitingAs && !accountGone && videoReady) void send()
+  }, [waitingAs, accountGone, videoReady])
+
+  useEffect(() => {
+    if (!sent) return
+    const timer = setTimeout(onClose, POSTED_MS)
+    return () => clearTimeout(timer)
+  }, [sent])
+
+  // Closing the page would lose the post, so the browser asks first.
+  const unsent = !!waitingAs && !sent
+  useEffect(() => {
+    if (!unsent) return
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [unsent])
+
+  if (waitingAs && video) {
+    const problem = accountGone ? 'The account it was for is no longer signed in here.' : video.error || error
+    return (
+      <WaitingPost
+        video={video}
+        text={text}
+        from={signedIn.length > 1 && !accountGone ? session.handle : undefined}
+        stage={sent ? 'sent' : busy ? 'sending' : 'waiting'}
+        error={problem}
+        onRetry={accountGone || videoProblem(video.file, video) ? undefined : video.error ? videoDraft.retry : send}
+        onEdit={() => setWaitingAs(null)}
+        onCancel={close}
+      />
+    )
   }
 
   return (

@@ -769,6 +769,63 @@ button.who.inline .avatar {
   color: var(--like);
 }
 
+/* Posts waiting for their video. Below dialogs (10), above the columns. */
+#waiting-posts {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 6;
+  width: min(360px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.waiting-post {
+  display: flex;
+  gap: 10px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 45%);
+}
+
+.waiting-post > video {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #000;
+}
+
+.waiting-post .about {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.waiting-post .what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.waiting-post p {
+  margin: 0;
+}
+
+.waiting-post .buttons > span {
+  margin-right: auto;
+}
+
+.waiting-post .buttons button {
+  padding: 3px 10px;
+}
+
 .lightbox {
   position: fixed;
   inset: 0;
