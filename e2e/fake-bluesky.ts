@@ -70,6 +70,8 @@ export class FakeBluesky {
   authorFeeds = new Map<string, Post[]>()
   /** Custom feeds by at:// URI. */
   feeds = new Map<string, Post[]>()
+  /** Lists by at:// URI, with the posts their members made. */
+  lists = new Map<string, { name: string; purpose: 'curatelist' | 'modlist'; posts: Post[] }>()
   /** What every search finds. */
   searchResults: Post[] = []
   /** When set, every request fails as if the network were down. */
@@ -103,6 +105,11 @@ export class FakeBluesky {
   /** Access tokens last minutes; this ends the current one, so the next request must renew. */
   expireAccess() {
     this.accessToken = `access-expired-${++this.issued}`
+  }
+
+  private listView(uri: string) {
+    const { name, purpose } = this.lists.get(uri)!
+    return { uri, cid: CID, name, purpose: `app.bsky.graph.defs#${purpose}`, creator: ME, indexedAt: at(1) }
   }
 
   async install(context: BrowserContext) {
@@ -151,6 +158,18 @@ export class FakeBluesky {
         return json({ feed: this.timeline.map((post) => ({ post })) })
       case 'app.bsky.feed.getFeed':
         return json({ feed: (this.feeds.get(q.get('feed')!) ?? []).map((post) => ({ post })) })
+      case 'app.bsky.feed.getListFeed': {
+        const list = this.lists.get(q.get('list')!)
+        return list ? json({ feed: list.posts.map((post) => ({ post })) }) : fail('UnknownList')
+      }
+      case 'app.bsky.graph.getLists':
+        return json({ lists: [...this.lists.keys()].filter((uri) => uri.startsWith(`at://${q.get('actor')}/`)).map((uri) => this.listView(uri)) })
+      case 'app.bsky.graph.getList': {
+        const uri = q.get('list')!
+        return this.lists.has(uri) ? json({ list: this.listView(uri), items: [] }) : fail('InvalidRequest')
+      }
+      case 'com.atproto.identity.resolveHandle':
+        return json({ did: `did:plc:${q.get('handle')!.replace('.test', '')}` })
       case 'app.bsky.feed.searchPosts':
         return json({ posts: this.searchResults })
       case 'app.bsky.notification.listNotifications':

@@ -23,7 +23,7 @@ export function languageName(code: string): string {
   }
 }
 
-/** Language filters apply to feeds and searches; Home and Notifications come from people you chose. */
+/** Language filters apply to feeds and searches; Home, lists and Notifications come from chosen people. */
 export function filtersLanguages(c: ColumnConfig): boolean {
   return c.kind === 'feed' || c.kind === 'search'
 }
