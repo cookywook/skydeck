@@ -8,7 +8,9 @@ import { loadApiKey, newId, saveApiKey } from '../lib/settings'
 import { cleanLanguages, COMMON_LANGUAGES, languageName } from '../lib/languages'
 import { splitWords, type SpoilerShield } from '../lib/spoilers'
 import { blockAccount, REPORT_DETAILS_MAX, REPORT_REASONS, reportPost, type ReportReason } from '../lib/report'
+import { isVideo, VIDEO_ACCEPT } from '../lib/video'
 import { Avatar, displayName } from './PostCard'
+import { useVideoDraft, VideoAttachment } from './VideoAttachment'
 
 const MAX_GRAPHEMES = 300
 
@@ -267,19 +269,22 @@ export function Composer({ from, replyTo, quote, onClose }: ComposerProps) {
   const [editingKey, setEditingKey] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const { video, ...videoDraft } = useVideoDraft(session.agent)
   const picker = useRef<HTMLInputElement>(null)
   const left = MAX_GRAPHEMES - new RichText({ text }).graphemeLength
   const slots = MAX_IMAGES - images.length - preparing
   // Counted outside React state so two pastes in quick succession cannot both claim the last slot.
   const claimed = useRef(0)
   const picked = useRef(0)
-  const dirty = text.trim().length > 0 || images.length > 0 || preparing > 0
+  const dirty = text.trim().length > 0 || images.length > 0 || preparing > 0 || !!video
   /** Closing by Escape, Cancel or a click outside asks first if there is something to lose. */
   const close = () => {
     if (!dirty || window.confirm('Discard this post?')) onClose()
   }
-  // A quote or images can go out with no text of their own, as in the Bluesky app.
-  const canSend = !busy && !preparing && !describing.length && (text.trim().length > 0 || !!quote || images.length > 0) && left >= 0
+  // A quote, images or a video can go out with no text of their own, as in the Bluesky app.
+  const hasContent = text.trim().length > 0 || !!quote || images.length > 0 || !!video
+  // A video still on its way, or one that failed, holds the post back rather than being left out of it.
+  const canSend = !busy && !preparing && !describing.length && (!video || !!video.blob) && hasContent && left >= 0
 
   const urls = useRef<string[]>([])
   urls.current = images.map((img) => img.url)
@@ -287,7 +292,16 @@ export function Composer({ from, replyTo, quote, onClose }: ComposerProps) {
 
   const attach = async (files: File[]) => {
     const wanted = files.filter((f) => f.type.startsWith('image/'))
-    if (!wanted.length) return
+    const videos = files.filter(isVideo)
+    if (!wanted.length && !videos.length) return
+    if (videos.length) {
+      // Bluesky posts hold images or a video, never both.
+      if (wanted.length || claimed.current) return setError('A post can have images or a video, not both.')
+      if (video || videos.length > 1) return setError('A post can have only one video.')
+      setError('')
+      return videoDraft.add(videos[0])
+    }
+    if (video) return setError('A post can have images or a video, not both.')
     const free = Math.max(MAX_IMAGES - claimed.current, 0)
     setError(wanted.length > free ? `A post can have at most ${MAX_IMAGES} images.` : '')
     const taken = wanted.slice(0, free).map((file) => ({ file, order: picked.current++ }))
@@ -394,7 +408,7 @@ export function Composer({ from, replyTo, quote, onClose }: ComposerProps) {
         text: rt.text,
         facets: rt.facets,
         reply: parent && { root: root ?? parent, parent },
-        embed: postEmbed(uploaded, quote),
+        embed: postEmbed(uploaded, quote, video?.blob && { ...video, blob: video.blob }),
         langs: [navigator.language.split('-')[0]],
       })
       onClose()
@@ -421,7 +435,7 @@ export function Composer({ from, replyTo, quote, onClose }: ComposerProps) {
         onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === 'Enter' && send()}
         onPaste={(e) => {
           const files = [...e.clipboardData.files]
-          if (files.some((f) => f.type.startsWith('image/'))) {
+          if (files.some((f) => f.type.startsWith('image/') || isVideo(f))) {
             e.preventDefault()
             attach(files)
           }
@@ -464,6 +478,16 @@ export function Composer({ from, replyTo, quote, onClose }: ComposerProps) {
             </div>
           ))}
         </div>
+      )}
+      {video && (
+        <VideoAttachment
+          video={video}
+          maxAlt={MAX_ALT}
+          disabled={busy}
+          onAlt={videoDraft.setAlt}
+          onRemove={videoDraft.remove}
+          onRetry={videoDraft.retry}
+        />
       )}
       {apiKey && !needsKey && !editingKey && (
         <p className="muted small">
@@ -514,7 +538,7 @@ export function Composer({ from, replyTo, quote, onClose }: ComposerProps) {
         <input
           ref={picker}
           type="file"
-          accept="image/*"
+          accept={`image/*,${VIDEO_ACCEPT}`}
           multiple
           hidden
           onChange={(e) => {
@@ -526,10 +550,10 @@ export function Composer({ from, replyTo, quote, onClose }: ComposerProps) {
           type="button"
           className="add-image"
           onClick={() => picker.current?.click()}
-          disabled={busy || slots <= 0}
-          title="Add images (or paste or drop them)"
+          disabled={busy || slots <= 0 || !!video}
+          title="Add images or a video (or paste or drop them)"
         >
-          🖼 Image
+          🖼 Image or video
         </button>
         <span className={left < 0 ? 'error' : 'muted'}>{left}</span>
         <button type="button" onClick={close} disabled={busy}>
