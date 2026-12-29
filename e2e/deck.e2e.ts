@@ -1,6 +1,9 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { FakeBluesky, ME, WORK, makePost, person, type Post } from './fake-bluesky'
 
+// Playwright runs these tests in Node; the project has no other use for Node's types.
+declare const Buffer: { from(data: string, encoding: 'base64'): any }
+
 const alice = person('alice')
 const bob = person('bob')
 
@@ -1273,5 +1276,79 @@ test.describe('several accounts', () => {
       await expect(p.getByText('work renewed')).toBeVisible()
       await expect(signInPrompt(p)).toHaveCount(0)
     }
+  })
+})
+
+test.describe('GIFs', () => {
+  const gifPost = (text: string) =>
+    makePost(alice, text, {
+      embed: {
+        $type: 'app.bsky.embed.external#view',
+        external: {
+          uri: 'https://static.klipy.com/ii/abc123/35/be/still.gif?hh=280&ww=498&mp4=small&webm=smaller',
+          title: 'Groundbreaking Florals',
+          description: 'Alt: Florals for spring',
+        },
+      },
+    })
+  const serve = (context: BrowserContext) =>
+    context.route('https://k.gifs.bsky.app/ii/abc123/35/be/smaller.webm', (route) =>
+      route.fulfill({ contentType: 'video/webm', body: Buffer.from(WEBM, 'base64') }),
+    )
+  const paused = (gif: Locator) => gif.locator('video').evaluate((v: HTMLVideoElement) => v.paused || v.readyState < 2)
+
+  test('play in the post, without a link card, and pause on a click', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [gifPost('look at this')]
+    await start(context, fake)
+    await serve(context)
+    const column = await open(page)
+
+    const gif = column.getByRole('button', { name: 'Pause GIF: Florals for spring' })
+    await expect.poll(() => paused(gif)).toBe(false)
+    await expect(column.getByText('static.klipy.com')).toHaveCount(0)
+
+    await gif.click()
+    const play = column.getByRole('button', { name: 'Play GIF: Florals for spring' })
+    await expect.poll(() => paused(play)).toBe(true)
+    // The click was for the GIF, not to open the conversation.
+    expect(fake.calls).not.toContain('app.bsky.feed.getPostThread')
+  })
+
+  test('stop while scrolled out of view', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [gifPost('look at this'), ...Array.from({ length: 30 }, (_, i) => makePost(bob, `filler ${i}`))]
+    await start(context, fake)
+    await serve(context)
+    const column = await open(page)
+    const gif = column.locator('.gif')
+    await expect.poll(() => paused(gif)).toBe(false)
+
+    await column.getByText('filler 29').scrollIntoViewIfNeeded()
+    await expect.poll(() => paused(gif)).toBe(true)
+    await gif.scrollIntoViewIfNeeded()
+    await expect.poll(() => paused(gif)).toBe(false)
+  })
+
+  test('wait for a click when the device asks for less motion', async ({ context, page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const fake = new FakeBluesky()
+    fake.timeline = [gifPost('look at this')]
+    await start(context, fake)
+    await serve(context)
+    const column = await open(page)
+
+    await column.getByRole('button', { name: 'Play GIF: Florals for spring' }).click()
+    await expect.poll(() => paused(column.locator('.gif'))).toBe(false)
+  })
+
+  test('fall back to a link when they cannot be played', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.timeline = [gifPost('look at this')]
+    await start(context, fake)
+    await context.route('https://k.gifs.bsky.app/**', (route) => route.fulfill({ status: 404 }))
+    const column = await open(page)
+
+    await expect(column.getByRole('link', { name: 'Groundbreaking Florals' })).toBeVisible()
   })
 })

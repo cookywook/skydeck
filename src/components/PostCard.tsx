@@ -12,6 +12,8 @@ import {
 import { useApp, useNow } from '../hooks'
 import { createPortal } from 'react-dom'
 import { BlockDialog, DeletePostDialog, ReportDialog, useEscape } from './Dialogs'
+import { GifPlayer } from './Gif'
+import { pickedGif } from '../lib/gifs'
 import { judgePost } from '../lib/moderation'
 import { spoilerTopic } from '../lib/spoilers'
 import { misleadingHost, NOTIF_TEXT, postTime, postUrl, relativeTime, type Author, type Item } from '../lib/columns'
@@ -145,7 +147,7 @@ function Media({ embed, href }: { embed: unknown; href: string }) {
   }
   const video = asVideo(embed)
   if (video) {
-    return (
+    const still = (
       <a
         className="video"
         href={href}
@@ -158,13 +160,24 @@ function Media({ embed, href }: { embed: unknown; href: string }) {
             playlist: video.playlist,
             thumbnail: video.thumbnail,
             alt: video.alt,
-            gif: video.presentation === 'gif',
           }),
         )}
       >
         {video.thumbnail && <img src={video.thumbnail} alt={video.alt ?? ''} loading="lazy" />}
         <span className="play">▶</span>
       </a>
+    )
+    if (video.presentation !== 'gif') return still
+    const shape = video.aspectRatio
+    return (
+      <GifPlayer
+        key={video.playlist}
+        playlist={video.playlist}
+        poster={video.thumbnail}
+        ratio={shape && shape.width / shape.height}
+        alt={video.alt}
+        fallback={still}
+      />
     )
   }
   const ext = asExternal(embed)?.external
@@ -176,7 +189,7 @@ function Media({ embed, href }: { embed: unknown; href: string }) {
     } catch {
       // Leave the host blank for malformed links.
     }
-    return (
+    const card = (
       <a className="card" href={link} target="_blank" rel="noreferrer noopener">
         {ext.thumb && <img src={ext.thumb} alt="" loading="lazy" />}
         <span className="card-text">
@@ -186,6 +199,8 @@ function Media({ embed, href }: { embed: unknown; href: string }) {
         </span>
       </a>
     )
+    const gif = pickedGif(ext)
+    return gif ? <GifPlayer key={ext.uri} {...gif} poster={ext.thumb} fallback={card} /> : card
   }
   return null
 }

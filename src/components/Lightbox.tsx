@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { useHls } from '../hls'
 import { useEscape } from './Dialogs'
 
 export type MediaView =
   | { kind: 'images'; images: { fullsize: string; thumb: string; alt: string }[]; index: number }
-  | { kind: 'video'; playlist: string; thumbnail?: string; alt?: string; gif?: boolean }
+  | { kind: 'video'; playlist: string; thumbnail?: string; alt?: string }
 
 /** Full-window preview of a post's images or video, over the whole deck. */
 export function Lightbox({ media, onClose }: { media: MediaView; onClose(): void }) {
@@ -64,38 +65,7 @@ function Images({ media }: { media: Extract<MediaView, { kind: 'images' }> }) {
 
 function Video({ media }: { media: Extract<MediaView, { kind: 'video' }> }) {
   const ref = useRef<HTMLVideoElement>(null)
-  const [error, setError] = useState('')
-
-  // Bluesky serves video as HLS. hls.js (fetched only the first time a video
-  // plays) handles it wherever MediaSource exists. Chrome claims native HLS
-  // support but did not load these streams in testing, so the browser's own
-  // player is only the fallback.
-  useEffect(() => {
-    const video = ref.current
-    if (!video) return
-    let stopped = false
-    let destroy = () => {}
-    import('hls.js')
-      .then(({ default: Hls }) => {
-        if (stopped) return
-        if (!Hls.isSupported()) {
-          if (video.canPlayType('application/vnd.apple.mpegurl')) video.src = media.playlist
-          else setError('This browser cannot play Bluesky videos.')
-          return
-        }
-        // hls.js keeps every second already played unless told otherwise; 30s either side is plenty.
-        const hls = new Hls({ enableWorker: false, backBufferLength: 30, maxBufferLength: 30 })
-        hls.on(Hls.Events.ERROR, (_e, data) => data.fatal && setError('The video could not be loaded.'))
-        hls.loadSource(media.playlist)
-        hls.attachMedia(video)
-        destroy = () => hls.destroy()
-      })
-      .catch(() => setError('The video player could not be loaded.'))
-    return () => {
-      stopped = true
-      destroy()
-    }
-  }, [media.playlist])
+  const error = useHls(ref, media.playlist)
 
   return (
     <figure className="video-figure">
@@ -103,10 +73,8 @@ function Video({ media }: { media: Extract<MediaView, { kind: 'video' }> }) {
         ref={ref}
         poster={media.thumbnail}
         aria-label={media.alt}
-        controls={!media.gif}
+        controls
         autoPlay
-        loop={media.gif}
-        muted={media.gif}
         playsInline
       />
       {(error || media.alt) && <figcaption>{error ? <span className="error">{error}</span> : media.alt}</figcaption>}
