@@ -33,6 +33,8 @@ Sign in separately on each device. Each one then holds its own login, so they ca
   and desktop alerts leave their text out. **Show** opens one on purpose. The shield ends by itself.
 - **Copy to another device** exports and imports your columns, languages and spoiler shields as a JSON file.
 - Like, repost and reply from any post.
+- GIFs play in the post, without sound, while they are on screen. Click one to pause it. If your device is set to reduce
+  motion, they wait for a click.
 - Click a post to read the whole conversation. Long branches fold, and **Show more** opens them.
 - **⋯** on one of your own posts deletes it, after asking. This works from any column, for every account you are signed in to.
 - **⋯** on anyone else's post mutes or blocks its author, or reports the post to Bluesky's moderators.
@@ -94,6 +96,7 @@ npm run build
 - `src/lib/columns.ts` fetches and shapes each kind of column.
 - `src/lib/moderation.ts` applies your Bluesky moderation settings to posts.
 - `src/lib/spoilers.ts` decides which posts a spoiler shield folds.
+- `src/lib/gifs.ts` recognises GIFs from Bluesky's picker and finds the video to play for each.
 - `src/lib/video.ts` uploads a video to Bluesky's video service and waits for it to be processed.
 - `e2e/fake-bluesky.ts` stands in for Bluesky in the browser tests, with single-use refresh tokens
   a switchable network and requests that never get an answer, so the tests can check that a column never goes quietly stale.

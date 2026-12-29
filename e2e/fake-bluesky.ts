@@ -29,7 +29,7 @@ export const person = (name: string, extra: Partial<Author> = {}): Author => ({
   ...extra,
 })
 
-export function makePost(author: Author, text: string, opts: { labels?: string[]; replyCount?: number; minutesAgo?: number; langs?: string[] } = {}) {
+export function makePost(author: Author, text: string, opts: { labels?: string[]; replyCount?: number; minutesAgo?: number; langs?: string[]; embed?: object } = {}) {
   const id = `p${++serial}`
   const uri = `at://${author.did}/app.bsky.feed.post/${id}`
   return {
@@ -37,6 +37,7 @@ export function makePost(author: Author, text: string, opts: { labels?: string[]
     cid: CID,
     author,
     record: { $type: 'app.bsky.feed.post', text, createdAt: at(opts.minutesAgo ?? 1), ...(opts.langs && { langs: opts.langs }) },
+    ...(opts.embed && { embed: opts.embed }),
     indexedAt: at(opts.minutesAgo ?? 1),
     replyCount: opts.replyCount ?? 0,
     repostCount: 0,
