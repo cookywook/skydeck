@@ -808,6 +808,28 @@ button.who.inline .avatar {
   color: var(--like);
 }
 
+/* Small enough to say which post it was without pushing other notifications out of sight. */
+.notif .images img,
+.notif .video img,
+.notif .card img {
+  max-height: 160px;
+}
+
+/* A lone picture keeps its shape, as a full-width one this short would be cropped to a strip. */
+.notif .images.n1 a {
+  width: fit-content;
+}
+
+.notif .images.n1 img {
+  width: auto;
+  height: 160px;
+  max-width: 100%;
+}
+
+.notif .gif {
+  --tallest: 160px;
+}
+
 /* Posts waiting for their video. Below dialogs (10), above the columns. */
 #waiting-posts {
   position: fixed;

@@ -14,7 +14,7 @@ import { createPortal } from 'react-dom'
 import { BlockDialog, DeletePostDialog, ReportDialog, useEscape } from './Dialogs'
 import { GifPlayer } from './Gif'
 import { pickedGif } from '../lib/gifs'
-import { judgePost } from '../lib/moderation'
+import { judgePost, type Verdict } from '../lib/moderation'
 import { spoilerTopic } from '../lib/spoilers'
 import { misleadingHost, NOTIF_TEXT, postTime, postUrl, relativeTime, type Author, type Item } from '../lib/columns'
 
@@ -521,6 +521,20 @@ function Cover({ reason, locked, onShow, className }: { reason: string; locked: 
   )
 }
 
+/** Keeps labelled media covered, with the reason, until the person asks to see it. */
+function MediaCover({ verdict, children }: { verdict: Verdict; children: ReactNode }) {
+  const [uncovered, setUncovered] = useState(false)
+  if (!verdict.coverMedia || uncovered) return <>{children}</>
+  return (
+    <Cover
+      className="media-cover"
+      reason={verdict.mediaLocked ? `${verdict.coverMedia}: turned off in your Bluesky settings` : verdict.coverMedia}
+      locked={verdict.mediaLocked}
+      onShow={() => setUncovered(true)}
+    />
+  )
+}
+
 /** Memoised: a column re-renders on every poll and clock tick, and most of its posts have not changed. */
 export const PostCard = memo(function PostCard({ item, current, fresh, opened }: PostCardProps) {
   const { post } = item
@@ -533,7 +547,6 @@ export const PostCard = memo(function PostCard({ item, current, fresh, opened }:
   const spoiler = useMemo(() => spoilerTopic(post, spoilers), [post, spoilers])
   const [unfolded, setUnfolded] = useState(false)
   const [unspoiled, setUnspoiled] = useState(false)
-  const [uncovered, setUncovered] = useState(false)
   const record = post.record as PostRecord
   const href = postUrl(post)
   const open = useOpenThread(current ? undefined : post.uri)
@@ -590,21 +603,29 @@ export const PostCard = memo(function PostCard({ item, current, fresh, opened }:
         </div>
       )}
       {record.text && <Body text={record.text} facets={record.facets} />}
-      {post.embed != null &&
-        (verdict.coverMedia && !uncovered ? (
-          <Cover
-            className="media-cover"
-            reason={verdict.mediaLocked ? `${verdict.coverMedia}: turned off in your Bluesky settings` : verdict.coverMedia}
-            locked={verdict.mediaLocked}
-            onShow={() => setUncovered(true)}
-          />
-        ) : (
+      {post.embed != null && (
+        <MediaCover verdict={verdict}>
           <Embed embed={post.embed} href={href} />
-        ))}
+        </MediaCover>
+      )}
       <Actions post={post} />
     </article>
   )
 })
+
+/** What stands in for the text of a post that has none: its picture, video, GIF or link card. */
+function WordlessPost({ post }: { post: PostView }) {
+  const { moderation, accounts } = useApp()
+  const verdict = useMemo(() => judgePost(post, moderation, 'list', accounts), [post, moderation, accounts])
+  const media = asRecordWithMedia(post.embed)?.media ?? post.embed
+  // A post you reposted may be by someone you have since muted or blocked.
+  if (media == null || verdict.drop || verdict.fold) return null
+  return (
+    <MediaCover verdict={verdict}>
+      <Media embed={media} href={postUrl(post)} />
+    </MediaCover>
+  )
+}
 
 interface NotifCardProps {
   item: Extract<Item, { kind: 'notif' }>
@@ -617,7 +638,7 @@ export const NotifCard = memo(function NotifCard({ item, fresh }: NotifCardProps
   // Once your post is deleted the row stays, since the like did happen, but there is nothing left to open.
   const post = item.subject && !deleted.has(item.subject.uri) ? item.subject : undefined
   const subject = post?.record as PostRecord | undefined
-  // The post may be one of someone else's that you reposted. The text goes, but the row still opens it.
+  // The post may be one of someone else's that you reposted. What it says or shows goes, but the row still opens it.
   const spoiler = useMemo(() => post && spoilerTopic(post, spoilers), [post, spoilers])
   const open = useOpenThread(post?.uri)
   return (
@@ -647,7 +668,13 @@ export const NotifCard = memo(function NotifCard({ item, fresh }: NotifCardProps
           ⟳ Your repost of <Who author={post.author}>{displayName(post.author)}</Who>
         </div>
       )}
-      {subject?.text && <div className="body muted">{spoiler ? `Possible spoiler: ${spoiler}` : subject.text}</div>}
+      {spoiler ? (
+        <div className="body muted">Possible spoiler: {spoiler}</div>
+      ) : subject?.text ? (
+        <div className="body muted">{subject.text}</div>
+      ) : (
+        post && <WordlessPost post={post} />
+      )}
     </article>
   )
 })
