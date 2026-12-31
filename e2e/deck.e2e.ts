@@ -510,15 +510,15 @@ test.describe('list columns', () => {
   })
 })
 
-test.describe('spoilers', () => {
-  /** Starts with a shield already running. Only the first load is seeded, so changes made in the app last. */
-  const shieldDoomsday = (context: BrowserContext) =>
-    context.addInitScript(() => {
-      if (localStorage.getItem('e2e.seeded')) return
-      const shield = { id: 'x', topic: 'Avengers: Doomsday', words: ['Doomsday'], until: Date.now() + 86_400_000 }
-      localStorage.setItem('skydeck.spoilers', JSON.stringify([shield]))
-    })
+/** Starts with a shield already running. Only the first load is seeded, so changes made in the app last. */
+const shieldDoomsday = (context: BrowserContext) =>
+  context.addInitScript(() => {
+    if (localStorage.getItem('e2e.seeded')) return
+    const shield = { id: 'x', topic: 'Avengers: Doomsday', words: ['Doomsday'], until: Date.now() + 86_400_000 }
+    localStorage.setItem('skydeck.spoilers', JSON.stringify([shield]))
+  })
 
+test.describe('spoilers', () => {
   test('folds posts on a topic until the shield ends, and Show opens one', async ({ context, page }) => {
     const fake = new FakeBluesky()
     fake.timeline = [makePost(alice, 'Doctor Doom was behind it all along'), makePost(bob, 'nothing to do with films')]
@@ -614,6 +614,60 @@ test.describe('spoilers', () => {
     await expect(column.getByText('nice weather today')).toBeVisible()
     await expect(column.locator('.notif', { hasText: 'Alice liked your post' })).toContainText('Possible spoiler: Avengers: Doomsday')
     await expect(column.getByText('Doomsday broke my heart')).toHaveCount(0)
+  })
+})
+
+test.describe('notifications about posts with no words', () => {
+  const column = [{ id: 'notifications', kind: 'notifications' as const, title: 'Notifications' }]
+  const picture = (name: string, alt: string) => ({
+    $type: 'app.bsky.embed.images#view',
+    images: [
+      {
+        thumb: `https://cdn.bsky.app/img/feed_thumbnail/plain/${name}`,
+        fullsize: `https://cdn.bsky.app/img/feed_fullsize/plain/${name}`,
+        alt,
+        aspectRatio: { width: 3, height: 4 },
+      },
+    ],
+  })
+
+  test('show the picture, and only when there are no words', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.likes = [
+      { by: alice, post: makePost(ME, '', { embed: picture('cat', 'My cat asleep') }) },
+      { by: bob, post: makePost(ME, 'dog says hello', { embed: picture('dog', 'My dog') }) },
+    ]
+    await start(context, fake, undefined, column)
+    await context.route('https://cdn.bsky.app/**', (route) =>
+      route.fulfill({ contentType: 'image/png', body: Buffer.from(PNG, 'base64') }),
+    )
+    const notifications = await open(page)
+
+    const image = notifications.locator('.notif', { hasText: 'Alice liked your post' }).getByAltText('My cat asleep')
+    await expect(image).toBeVisible()
+    // Whole, not cropped to a strip.
+    await expect.poll(async () => (await image.boundingBox())!.height).toBe(160)
+    expect((await image.boundingBox())!.width).toBe(120)
+    await expect(notifications.getByText('dog says hello')).toBeVisible()
+    await expect(notifications.getByAltText('My dog')).toHaveCount(0)
+
+    await image.click()
+    await expect(page.locator('.lightbox').getByAltText('My cat asleep')).toBeVisible()
+  })
+
+  test('keep labelled pictures and spoilers covered', async ({ context, page }) => {
+    const fake = new FakeBluesky()
+    fake.likes = [
+      { by: alice, post: makePost(ME, '', { embed: picture('gore', 'Something nasty'), labels: ['graphic-media'] }) },
+      { by: bob, post: makePost(ME, '', { embed: picture('film', 'The ending of Doomsday') }) },
+    ]
+    await shieldDoomsday(context)
+    await start(context, fake, undefined, column)
+    const notifications = await open(page)
+
+    await expect(notifications.locator('.notif', { hasText: 'Alice liked your post' })).toContainText('Graphic media')
+    await expect(notifications.locator('.notif', { hasText: 'Bob liked your post' })).toContainText('Possible spoiler: Avengers: Doomsday')
+    await expect(notifications.locator('.images')).toHaveCount(0)
   })
 })
 

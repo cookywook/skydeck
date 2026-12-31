@@ -33,6 +33,7 @@ Sign in separately on each device. Each one then holds its own login, so they ca
   and desktop alerts leave their text out. **Show** opens one on purpose. The shield ends by itself.
 - **Copy to another device** exports and imports your columns, languages and spoiler shields as a JSON file.
 - Like, repost and reply from any post.
+- Notifications say which post they are about: its words or, when it has none, its picture, video, GIF or link card.
 - GIFs play in the post, without sound, while they are on screen. Click one to pause it. If your device is set to reduce
   motion, they wait for a click.
 - Click a post to read the whole conversation. Long branches fold, and **Show more** opens them.
